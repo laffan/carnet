@@ -290,8 +290,8 @@ final class StampboxViewController: UIViewController {
         card.addSubview(rule)
 
         // The editor: the pen's colour (one switch, black or white) at the
-        // left, the brush's shape (round or square) in the middle and the
-        // tips at the right over the square; Close and Use under it.
+        // left, the sizes in the middle and the tip (round or square) at the
+        // right over the square; Close and Use under it.
         penToggle.addAction(UIAction { [weak self] _ in
             guard let self = self else { return }
             self.choosePen(white: self.penToggle.white)
@@ -316,9 +316,9 @@ final class StampboxViewController: UIViewController {
         }
         for (i, tip) in Self.tips.enumerated() {
             let b = UIButton(type: .custom)
-            b.setImage(Self.tipImage(tip, on: false), for: .normal)
-            b.setImage(Self.tipImage(tip, on: true), for: .selected)
-            b.accessibilityLabel = "Tip \(i + 1) of \(Self.tips.count)"
+            b.setImage(Self.tipImage(tip, on: false, square: false), for: .normal)
+            b.setImage(Self.tipImage(tip, on: true, square: false), for: .selected)
+            b.accessibilityLabel = "Size \(i + 1) of \(Self.tips.count)"
             b.addAction(UIAction { [weak self] _ in self?.chooseTip(i) }, for: .touchUpInside)
             tipButtons.append(b)
         }
@@ -345,8 +345,8 @@ final class StampboxViewController: UIViewController {
         undo.addAction(UIAction { [weak self] _ in self?.pad.undo() }, for: .touchUpInside)
         let clear = Self.iconButton("trash", label: "Clear")
         clear.addAction(UIAction { [weak self] _ in self?.pad.clear() }, for: .touchUpInside)
-        // The brushes sit in the middle of the row whatever the pen's and
-        // the tips' widths: the spacers either side of them are equal.
+        // The sizes sit in the middle of the row whatever the pen's and the
+        // tips' widths: the spacers either side of them are equal.
         let brushes = UIStackView(arrangedSubviews: brushButtons)
         brushes.axis = .horizontal
         brushes.spacing = 4
@@ -355,7 +355,7 @@ final class StampboxViewController: UIViewController {
         tips.spacing = 4
         tips.alignment = .center
         let penSide = UIView(), tipSide = UIView()
-        for (side, content, leading) in [(penSide, penToggle as UIView, true), (tipSide, tips as UIView, false)] {
+        for (side, content, leading) in [(penSide, penToggle as UIView, true), (tipSide, brushes as UIView, false)] {
             content.translatesAutoresizingMaskIntoConstraints = false
             side.addSubview(content)
             NSLayoutConstraint.activate([
@@ -367,7 +367,7 @@ final class StampboxViewController: UIViewController {
                         : content.leadingAnchor.constraint(greaterThanOrEqualTo: side.leadingAnchor),
             ])
         }
-        let tools = UIStackView(arrangedSubviews: [penSide, brushes, tipSide])
+        let tools = UIStackView(arrangedSubviews: [penSide, tips, tipSide])
         tools.axis = .horizontal
         tools.spacing = 8
         tools.alignment = .center
@@ -576,6 +576,11 @@ final class StampboxViewController: UIViewController {
         pad.squareBrush = square
         UserDefaults.standard.set(square, forKey: Self.squareKey)
         for b in brushButtons { b.isSelected = (b.tag == 1) == square }
+        // The sizes show the tip's shape.
+        for (b, tip) in zip(tipButtons, Self.tips) {
+            b.setImage(Self.tipImage(tip, on: false, square: square), for: .normal)
+            b.setImage(Self.tipImage(tip, on: true, square: square), for: .selected)
+        }
     }
 
     private func chooseTip(_ i: Int) {
@@ -598,13 +603,14 @@ final class StampboxViewController: UIViewController {
         return b
     }
 
-    /// A tip: a dot as wide as it draws (the widest drawn smaller), ringed
-    /// when chosen.
-    private static func tipImage(_ tip: CGFloat, on: Bool) -> UIImage {
+    /// A size: a dot (or a square, for the square tip) as wide as it
+    /// draws (the widest drawn smaller), ringed when chosen.
+    private static func tipImage(_ tip: CGFloat, on: Bool, square: Bool) -> UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: 30, height: 30)).image { _ in
             let d = min(max(tip * 0.55, 3), 20)
             UIColor(white: 0.9, alpha: 1).setFill()
-            UIBezierPath(ovalIn: CGRect(x: 15 - d / 2, y: 15 - d / 2, width: d, height: d)).fill()
+            let dot = CGRect(x: 15 - d / 2, y: 15 - d / 2, width: d, height: d)
+            (square ? UIBezierPath(rect: dot) : UIBezierPath(ovalIn: dot)).fill()
             if on {
                 let ring = UIBezierPath(roundedRect: CGRect(x: 1.5, y: 1.5, width: 27, height: 27), cornerRadius: 7)
                 UIColor.tintColor.setStroke()
@@ -617,19 +623,32 @@ final class StampboxViewController: UIViewController {
 
 /// The Stampbox's drawing square: a white face, a black pen for the
 /// rubber and a white one to cut it away, drawn freehand or as a line,
-/// square, circle or triangle (dragged out, at the tip's width). The knife
+/// square, circle or triangle (dragged out, at the tip's width; then its
+/// handles size it and a drag on it moves it, until a touch off it puts
+/// it down). The knife
 /// cuts a piece out (drawn round): drag it to move it, its knob to turn
 /// it, the bin to remove it; a tap off it puts it down. Drawn at two
 /// pixels a point.
 final class StampPad: UIView {
     static let side: CGFloat = 400
-    var white = false
-    var tip: CGFloat = 6
-    /// The brush: a square (its sides upright) instead of a round tip,
-    /// for freehand and the shapes alike.
-    var squareBrush = false
+    // A shape not yet put down takes a new pen, size or tip at once.
+    var white = false {
+        didSet { redrawPending() }
+    }
+    var tip: CGFloat = 6 {
+        didSet { redrawPending() }
+    }
+    /// The brush: a square (its sides upright) instead of a round tip.
+    /// Freehand, it is swept along the stroke; a shape is drawn with sharp
+    /// corners and square ends.
+    var squareBrush = false {
+        didSet { redrawPending() }
+    }
     var shape = Shape.free {
-        didSet { if shape != .cut { placeSelection() } }
+        didSet {
+            applyShape()
+            if shape != .cut { placeSelection() }
+        }
     }
 
     enum Shape: Int, CaseIterable {
@@ -670,9 +689,34 @@ final class StampPad: UIView {
     private static let easing: TimeInterval = 0.04
     private static let easingSpeed: CGFloat = 350
 
-    /// A shape being dragged out: where it started, and the face before it.
+    /// A shape being dragged out: where it started, and the face before it
+    /// (kept while the shape is still to be put down).
     private var shapeStart: CGPoint?
     private var shapeBase: CGImage?
+
+    /// A shape drawn and not yet put down: its kind and the two points it
+    /// is drawn from (a line's ends; for the others, the corners of its
+    /// box, a triangle's point toward `a`'s side). Its handles size it, a
+    /// drag on it moves it, a touch off it puts it down.
+    private struct PendingShape {
+        var shape: Shape
+        var a: CGPoint
+        var b: CGPoint
+    }
+    private var pending: PendingShape?
+    private enum ShapeDrag {
+        /// A handle: which of a's and b's x and y it moves (0: a, 1: b,
+        /// nil: neither), and from where.
+        case handle(x: Int?, y: Int?, start: CGPoint, from: PendingShape)
+        case move(start: CGPoint, from: PendingShape)
+        /// The touch that put the shape down: it draws nothing.
+        case done
+    }
+    private var shapeDrag: ShapeDrag?
+    private let shapeFrameLayer = CAShapeLayer()
+    private let shapeHandleLayer = CAShapeLayer()
+    private static let handleSide: CGFloat = 10
+    private static let handleReach: CGFloat = 22
 
     /// A piece cut out with the knife, floating: its pixels (white off
     /// the cut), size and place (points), turn, the cut's outline about
@@ -723,12 +767,16 @@ final class StampPad: UIView {
         context.setLineCap(.round)
         context.setLineJoin(.round)
         context.interpolationQuality = .high
-        for l in [selectionLayer, knobLayer] {
+        for l in [selectionLayer, knobLayer, shapeFrameLayer, shapeHandleLayer] {
             l.strokeColor = UIColor.systemBlue.cgColor
             l.lineWidth = 1.5
             l.isHidden = true
             layer.addSublayer(l)
         }
+        shapeFrameLayer.fillColor = nil
+        shapeFrameLayer.lineWidth = 1
+        shapeFrameLayer.lineDashPattern = [5, 4]
+        shapeHandleLayer.fillColor = UIColor.white.cgColor
         selectionLayer.fillColor = UIColor.systemBlue.withAlphaComponent(0.06).cgColor
         selectionLayer.lineDashPattern = [6, 4]
         knobLayer.fillColor = UIColor.white.cgColor
@@ -756,13 +804,16 @@ final class StampPad: UIView {
         return true
     }
 
-    /// The face as drawn (a piece still floating is put down first).
+    /// The face as drawn (a piece still floating, or a shape still to be
+    /// put down, is put down first).
     func face() -> CGImage? {
+        applyShape()
         placeSelection()
         return context.makeImage()
     }
 
     func clear(keepingUndo: Bool = true) {
+        applyShape()
         placeSelection()
         if keepingUndo { pushUndo() } else { undoStack.removeAll() }
         context.setFillColor(gray: 1, alpha: 1)
@@ -772,6 +823,7 @@ final class StampPad: UIView {
 
     func load(_ image: CGImage) {
         dropSelection()
+        dropPending()
         undoStack.removeAll()
         context.setFillColor(gray: 1, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: Self.side, height: Self.side))
@@ -779,9 +831,17 @@ final class StampPad: UIView {
         show()
     }
 
-    /// Back a step (a piece floating goes back where it was cut from).
+    /// Back a step (a piece floating goes back where it was cut from; a
+    /// shape still to be put down goes).
     func undo() {
         dropSelection()
+        if pending != nil {
+            if let base = shapeBase { paint(base) }
+            _ = undoStack.popLast()
+            dropPending()
+            show()
+            return
+        }
         guard let image = undoStack.popLast() else { return }
         paint(image)
         show()
@@ -814,6 +874,19 @@ final class StampPad: UIView {
         guard touch == nil, let t = touches.first else { return }
         touch = t
         let p = t.location(in: self)
+        if let s = pending {
+            // On a handle: sizes it; on the shape: moves it; off it: puts
+            // it down (and draws nothing).
+            if let h = Self.handleAt(p, of: s) {
+                shapeDrag = .handle(x: h.x, y: h.y, start: p, from: s)
+            } else if Self.isOn(p, s, reach: max(tip / 2, 0) + 12) {
+                shapeDrag = .move(start: p, from: s)
+            } else {
+                applyShape()
+                shapeDrag = .done
+            }
+            return
+        }
         if shape == .cut {
             beginCut(at: p)
             return
@@ -838,12 +911,16 @@ final class StampPad: UIView {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let t = touch, touches.contains(t) else { return }
+        if let d = shapeDrag {
+            dragPending(d, to: t.location(in: self))
+            return
+        }
         if shape == .cut {
             for c in event?.coalescedTouches(for: t) ?? [t] { moveCut(to: c.location(in: self)) }
             return
         }
         if let a = shapeStart {
-            drawShape(from: a, to: t.location(in: self))
+            drawShape(shape, from: a, to: Self.evened(shape, from: a, to: t.location(in: self)))
             show()
             return
         }
@@ -879,6 +956,12 @@ final class StampPad: UIView {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let t = touch, touches.contains(t) else { return }
+        if let d = shapeDrag {
+            dragPending(d, to: t.location(in: self))
+            shapeDrag = nil
+            touch = nil
+            return
+        }
         if shape == .cut {
             endCut(at: t.location(in: self), cancelled: false)
             touch = nil
@@ -887,12 +970,19 @@ final class StampPad: UIView {
         if let a = shapeStart {
             let p = t.location(in: self)
             if hypot(p.x - a.x, p.y - a.y) >= 2 {
-                drawShape(from: a, to: p)
-            } else {
-                // A tap draws no shape: nothing to undo either.
-                if let base = shapeBase { paint(base) }
-                _ = undoStack.popLast()
+                // Drawn: now to be sized and moved, until put down.
+                let b = Self.evened(shape, from: a, to: p)
+                pending = PendingShape(shape: shape, a: a, b: b)
+                drawShape(shape, from: a, to: b)
+                shapeStart = nil
+                touch = nil
+                show()
+                showHandles()
+                return
             }
+            // A tap draws no shape: nothing to undo either.
+            if let base = shapeBase { paint(base) }
+            _ = undoStack.popLast()
             endShape()
             return
         }
@@ -909,6 +999,21 @@ final class StampPad: UIView {
     /// stroke or shape is taken back, as if it had not begun.
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let t = touch, touches.contains(t) else { return }
+        if let d = shapeDrag {
+            // Back where the drag found it (unless an Undo took it away).
+            switch d {
+            case .handle(_, _, _, let from), .move(_, let from):
+                if pending != nil {
+                    pending = from
+                    redrawPending()
+                }
+            case .done:
+                break
+            }
+            shapeDrag = nil
+            touch = nil
+            return
+        }
         if shape == .cut {
             endCut(at: t.location(in: self), cancelled: true)
             touch = nil
@@ -934,28 +1039,150 @@ final class StampPad: UIView {
         show()
     }
 
-    /// The face as it was when the drag began, and the shape on it.
-    private func drawShape(from a: CGPoint, to b: CGPoint) {
+    /// The face as it was when the drag began, and the shape on it: the
+    /// tip's width all round (a square tip's corners sharp, its ends
+    /// square).
+    private func drawShape(_ s: Shape, from a: CGPoint, to b: CGPoint) {
         if let base = shapeBase { paint(base) }
-        let path = Self.path(shape, from: a, to: b)
-        guard squareBrush else {
-            context.setStrokeColor(gray: white ? 1 : 0, alpha: 1)
-            context.setLineWidth(tip)
-            context.addPath(path)
-            context.strokePath()
+        let path = Self.path(s, from: a, to: b)
+        context.saveGState()
+        context.setStrokeColor(gray: white ? 1 : 0, alpha: 1)
+        context.setLineWidth(tip)
+        if squareBrush {
+            // Sharp points down to a thin triangle's (about 10°).
+            context.setLineJoin(.miter)
+            context.setMiterLimit(12)
+            context.setLineCap(.square)
+        }
+        context.addPath(path)
+        context.strokePath()
+        context.restoreGState()
+    }
+
+    /// The shape still to be put down, drawn again (a new pen, size, tip,
+    /// place or size), with its handles.
+    private func redrawPending() {
+        guard let s = pending else { return }
+        drawShape(s.shape, from: s.a, to: s.b)
+        show()
+        showHandles()
+    }
+
+    /// The shape still to be put down stays as it is drawn.
+    private func applyShape() {
+        guard pending != nil else { return }
+        dropPending()
+    }
+
+    /// No shape waits to be put down (what is drawn stays).
+    private func dropPending() {
+        pending = nil
+        shapeDrag = nil
+        shapeStart = nil
+        shapeBase = nil
+        shapeFrameLayer.isHidden = true
+        shapeHandleLayer.isHidden = true
+    }
+
+    /// A handle dragged, or the shape: drawn again where it goes. A box
+    /// may not close up to nothing.
+    private func dragPending(_ d: ShapeDrag, to p: CGPoint) {
+        switch d {
+        case .done:
+            return
+        case .move(let start, let from):
+            let dx = p.x - start.x, dy = p.y - start.y
+            var s = from
+            s.a = CGPoint(x: from.a.x + dx, y: from.a.y + dy)
+            s.b = CGPoint(x: from.b.x + dx, y: from.b.y + dy)
+            pending = s
+        case .handle(let hx, let hy, let start, let from):
+            let dx = p.x - start.x, dy = p.y - start.y
+            var s = from
+            if let i = hx {
+                if i == 0 { s.a.x = from.a.x + dx } else { s.b.x = from.b.x + dx }
+            }
+            if let j = hy {
+                if j == 0 { s.a.y = from.a.y + dy } else { s.b.y = from.b.y + dy }
+            }
+            if s.shape != .line {
+                // At least a few points across and down (dragged over the
+                // other side, it turns over).
+                let least: CGFloat = 4
+                if abs(s.b.x - s.a.x) < least {
+                    let sign: CGFloat = from.b.x - from.a.x < 0 ? -1 : 1
+                    if hx == 0 { s.a.x = s.b.x - least * sign } else { s.b.x = s.a.x + least * sign }
+                }
+                if abs(s.b.y - s.a.y) < least {
+                    let sign: CGFloat = from.b.y - from.a.y < 0 ? -1 : 1
+                    if hy == 0 { s.a.y = s.b.y - least * sign } else { s.b.y = s.a.y + least * sign }
+                }
+            }
+            pending = s
+        }
+        redrawPending()
+    }
+
+    /// The handles' places: a line's ends, or a box's corners and the
+    /// middles of its sides. Each with which of a's and b's x and y it
+    /// moves.
+    private static func handles(of s: PendingShape) -> [(point: CGPoint, x: Int?, y: Int?)] {
+        if s.shape == .line { return [(s.a, 0, 0), (s.b, 1, 1)] }
+        let mx = (s.a.x + s.b.x) / 2, my = (s.a.y + s.b.y) / 2
+        return [(CGPoint(x: s.a.x, y: s.a.y), 0, 0), (CGPoint(x: s.b.x, y: s.a.y), 1, 0),
+                (CGPoint(x: s.b.x, y: s.b.y), 1, 1), (CGPoint(x: s.a.x, y: s.b.y), 0, 1),
+                (CGPoint(x: mx, y: s.a.y), nil, 0), (CGPoint(x: s.b.x, y: my), 1, nil),
+                (CGPoint(x: mx, y: s.b.y), nil, 1), (CGPoint(x: s.a.x, y: my), 0, nil)]
+    }
+
+    /// The handle nearest p, if p is within reach of one.
+    private static func handleAt(_ p: CGPoint, of s: PendingShape) -> (x: Int?, y: Int?)? {
+        var best: (x: Int?, y: Int?, d: CGFloat)?
+        for h in handles(of: s) {
+            let d = hypot(p.x - h.point.x, p.y - h.point.y)
+            if d <= handleReach, d < (best?.d ?? .infinity) { best = (h.x, h.y, d) }
+        }
+        return best.map { ($0.x, $0.y) }
+    }
+
+    /// p is on the shape: within `reach` of a line, or inside a box (or
+    /// within `reach` of it).
+    private static func isOn(_ p: CGPoint, _ s: PendingShape, reach: CGFloat) -> Bool {
+        if s.shape == .line {
+            let vx = s.b.x - s.a.x, vy = s.b.y - s.a.y
+            let len2 = vx * vx + vy * vy
+            let t = len2 > 0 ? min(max(((p.x - s.a.x) * vx + (p.y - s.a.y) * vy) / len2, 0), 1) : 0
+            return hypot(p.x - (s.a.x + t * vx), p.y - (s.a.y + t * vy)) <= reach
+        }
+        let box = CGRect(x: min(s.a.x, s.b.x), y: min(s.a.y, s.b.y), width: abs(s.b.x - s.a.x), height: abs(s.b.y - s.a.y))
+        return box.insetBy(dx: -reach, dy: -reach).contains(p)
+    }
+
+    /// The box (dashed) and handles round the shape still to be put down.
+    private func showHandles() {
+        guard let s = pending else {
+            shapeFrameLayer.isHidden = true
+            shapeHandleLayer.isHidden = true
             return
         }
-        // The square swept along the shape's outline, a short straight
-        // stretch at a time.
-        context.setFillColor(gray: white ? 1 : 0, alpha: 1)
-        for run in Self.polylines(path) {
-            guard var prev = run.first else { continue }
-            if run.count == 1 { sweepSquare(from: prev, to: prev) }
-            for p in run.dropFirst() {
-                sweepSquare(from: prev, to: p)
-                prev = p
-            }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let frame = CGMutablePath()
+        if s.shape != .line {
+            frame.addRect(CGRect(x: min(s.a.x, s.b.x), y: min(s.a.y, s.b.y),
+                                 width: abs(s.b.x - s.a.x), height: abs(s.b.y - s.a.y)))
         }
+        shapeFrameLayer.path = frame
+        shapeFrameLayer.isHidden = s.shape == .line
+        let knobs = CGMutablePath()
+        let h = Self.handleSide
+        for k in Self.handles(of: s) {
+            let r = CGRect(x: k.point.x - h / 2, y: k.point.y - h / 2, width: h, height: h)
+            if s.shape == .line { knobs.addEllipse(in: r) } else { knobs.addRect(r) }
+        }
+        shapeHandleLayer.path = knobs
+        shapeHandleLayer.isHidden = false
+        CATransaction.commit()
     }
 
     /// A path's subpaths as runs of points, its curves cut into short
@@ -1047,12 +1274,29 @@ final class StampPad: UIView {
         return Array(lower.dropLast() + upper.dropLast())
     }
 
-    /// A shape dragged from a to b, in points. A line goes where it is
-    /// drawn; the others fill the box dragged out, which turns square (a
-    /// triangle equilateral) when it is nearly so.
+    /// Where a shape dragged from a toward b ends: the box dragged out
+    /// turns square (a triangle equilateral) when it is nearly so; a line
+    /// goes where it is drawn.
+    static func evened(_ shape: Shape, from a: CGPoint, to b: CGPoint) -> CGPoint {
+        guard shape == .square || shape == .circle || shape == .triangle else { return b }
+        var dx = b.x - a.x, dy = b.y - a.y
+        // Height over width when even: 1, or an equilateral triangle's.
+        let even: CGFloat = shape == .triangle ? sqrt(3) / 2 : 1
+        let w = abs(dx), h = abs(dy)
+        if w > 0, h > 0, abs(h / (w * even) - 1) < 0.12 {
+            let side = (w + h / even) / 2
+            dx = (dx < 0 ? -1 : 1) * side
+            dy = (dy < 0 ? -1 : 1) * side * even
+        }
+        return CGPoint(x: a.x + dx, y: a.y + dy)
+    }
+
+    /// A shape drawn from a to b, in points: a line between them, or the
+    /// others filling the box they are corners of (a triangle's point on
+    /// a's side).
     static func path(_ shape: Shape, from a: CGPoint, to b: CGPoint) -> CGPath {
         let path = CGMutablePath()
-        var dx = b.x - a.x, dy = b.y - a.y
+        let dx = b.x - a.x, dy = b.y - a.y
         switch shape {
         case .free, .cut:
             break
@@ -1060,15 +1304,7 @@ final class StampPad: UIView {
             path.move(to: a)
             path.addLine(to: b)
         case .square, .circle, .triangle:
-            // Height over width when even: 1, or an equilateral triangle's.
-            let even: CGFloat = shape == .triangle ? sqrt(3) / 2 : 1
-            let w = abs(dx), h = abs(dy)
-            if w > 0, h > 0, abs(h / (w * even) - 1) < 0.12 {
-                let side = (w + h / even) / 2
-                dx = (dx < 0 ? -1 : 1) * side
-                dy = (dy < 0 ? -1 : 1) * side * even
-            }
-            let box = CGRect(x: min(a.x, a.x + dx), y: min(a.y, a.y + dy), width: abs(dx), height: abs(dy))
+            let box = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(dx), height: abs(dy))
             switch shape {
             case .square:
                 path.addRect(box)
