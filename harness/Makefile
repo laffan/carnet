@@ -80,6 +80,9 @@ stamp: $(BUILD)/stamp_preview
 $(BUILD)/stroke_test: stroke_test/main.swift $(STROKE_TEST_SRC) | $(BUILD)
 	$(SWIFTC) -O $(STROKE_TEST_SRC) stroke_test/main.swift -o $@
 
+$(BUILD)/style_test: style_test/main.swift $(STROKE_TEST_SRC) | $(BUILD)
+	$(SWIFTC) -O $(STROKE_TEST_SRC) style_test/main.swift -o $@
+
 PSD_SRC := ../Splat/Engine/PSDCodec.c ../Splat/Engine/PSDCodec.h
 
 # The PSD reader and writer, with the address and undefined-behaviour
@@ -95,7 +98,8 @@ psd: $(BUILD)/psd_test
 	$(BUILD)/psd_test
 	psd_test/crosscheck.sh $(BUILD)/psd_test
 
-test: $(BUILD)/media_test $(BUILD)/erase_test $(BUILD)/place_test $(BUILD)/stroke_test psd
+test: $(BUILD)/media_test $(BUILD)/erase_test $(BUILD)/place_test $(BUILD)/stroke_test $(BUILD)/style_test psd
+	$(BUILD)/style_test
 	$(BUILD)/stroke_test
 	OMP_NUM_THREADS=1 $(BUILD)/media_test
 	$(BUILD)/erase_test

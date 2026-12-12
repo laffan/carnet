@@ -2657,14 +2657,16 @@ SPL_INLINE int pieceCopyIndex(int kx, int ky, int4 grid)
     return (ky - grid.y) * (grid.z - grid.x + 1) + (kx - grid.x);
 }
 
-// Copies turned and sized at random (Rotate and Scale in the copies'
-// panel): each copy, the piece among them, keeps a turn of its own, any
-// angle, and a size up to PIECE_JITTER_SCALE larger or smaller, picked
-// from its column, row and the grid's seed. `jitter` is seed * 4 + flags
-// (1: turned, 2: sized; 0: as laid). Gives (cos, sin) of the turn and the
-// size. PieceGrid.copyJitter in StrokeDocument.swift works it out the
-// same way, bit for bit up to the last float rounding.
-SPL_CONSTANT float PIECE_JITTER_SCALE = 0.02f;
+// Copies turned, sized and tinted at random (Rotate, Scale and Tint in
+// the copies' panel): each copy, the piece among them, keeps a turn of
+// its own, any angle, a size up to `scale` (a share, at most
+// PIECE_JITTER_SCALE_MAX) larger or smaller, and one of the tints chosen,
+// picked from its column, row and the grid's seed. `jitter` is seed * 4 +
+// flags (1: turned, 2: sized; 0: as laid). pieceCopyJitter gives (cos,
+// sin) of the turn and the size. PieceGrid.copyJitter in
+// StrokeDocument.swift works them out the same way, bit for bit up to
+// the last float rounding.
+SPL_CONSTANT float PIECE_JITTER_SCALE_MAX = 0.9f;
 
 SPL_INLINE uint pieceJitterHash(uint h)
 {
@@ -2676,26 +2678,42 @@ SPL_INLINE uint pieceJitterHash(uint h)
     return h;
 }
 
-SPL_INLINE float3 pieceCopyJitter(int kx, int ky, float jitter)
+// Copy (kx, ky)'s own hash of the grid's seed.
+SPL_INLINE uint pieceCopyHash(int kx, int ky, float jitter)
 {
     int code = int(jitter + 0.5f);
-    int flags = code & 3;
-    if (flags == 0) return f3(1.0f, 0.0f, 1.0f);
     uint seed = uint(code >> 2);
-    uint h = pieceJitterHash((uint(kx) * 0x8da6b343U) ^ (uint(ky) * 0xd8163841U) ^ (seed * 0xcb1ab31fU));
+    return pieceJitterHash((uint(kx) * 0x8da6b343U) ^ (uint(ky) * 0xd8163841U) ^ (seed * 0xcb1ab31fU));
+}
+
+SPL_INLINE float3 pieceCopyJitter(int kx, int ky, float jitter, float scale)
+{
+    int flags = int(jitter + 0.5f) & 3;
+    if (flags == 0) return f3(1.0f, 0.0f, 1.0f);
+    uint h = pieceCopyHash(kx, ky, jitter);
     float a = (flags & 1) != 0 ? float(h & 0xFFFFU) * (6.2831853f / 65536.0f) : 0.0f;
     uint h2 = pieceJitterHash(h ^ 0x9e3779b9U);
-    float s = (flags & 2) != 0 ? 1.0f + PIECE_JITTER_SCALE * (float(h2 & 0xFFFFU) * (2.0f / 65535.0f) - 1.0f) : 1.0f;
+    float k = clamp(scale, 0.0f, PIECE_JITTER_SCALE_MAX);
+    float s = (flags & 2) != 0 ? 1.0f + k * (float(h2 & 0xFFFFU) * (2.0f / 65535.0f) - 1.0f) : 1.0f;
     return f3(cos(a), sin(a), s);
+}
+
+// Which of `count` tints copy (kx, ky) takes (-1: none chosen).
+SPL_INLINE int pieceCopyTint(int kx, int ky, float jitter, int count)
+{
+    if (count <= 0) return -1;
+    uint h3 = pieceJitterHash(pieceCopyHash(kx, ky, jitter) ^ 0x85ebca6bU);
+    return min(int(((h3 & 0xFFFFU) * uint(count)) >> 16), count - 1);
 }
 
 // A point of a copy (piece pixels from its own top left, as if laid
 // plain) taken back through the copy's turn and size (`j`, from
-// pieceCopyJitter) about the piece's middle: the piece pixel shown there.
-SPL_INLINE float2 pieceCopyLocal(float2 q, float2 size, float3 j)
+// pieceCopyJitter) about `pivot` (piece pixels): the piece pixel shown
+// there.
+SPL_INLINE float2 pieceCopyLocal(float2 q, float2 pivot, float3 j)
 {
-    float2 v = q - size * 0.5f;
-    return f2(j.x * v.x + j.y * v.y, -j.y * v.x + j.x * v.y) / j.z + size * 0.5f;
+    float2 v = q - pivot;
+    return f2(j.x * v.x + j.y * v.y, -j.y * v.x + j.x * v.y) / j.z + pivot;
 }
 
 // An sRGB colour turned round the colour wheel by `turns` (YIQ, so its

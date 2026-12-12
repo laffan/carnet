@@ -1109,8 +1109,10 @@ kernel void k_tear(constant SplatTearUniforms& T                    [[buffer(BUF
 // The piece at canvas pixel p: n x n bilinear taps over the pixel when
 // the piece is shrunk (so it does not alias). Zero past its edges.
 // `shift`: one of its copies (see splat::pieceCopyShift, piece pixels),
-// turned and sized by `jit` (splat::pieceCopyJitter) about its middle.
-static inline splat::Piece samplePiece(float2 cp, float2 shift, float3 jit, constant SplatPieceUniforms& P,
+// turned and sized by `jit` (splat::pieceCopyJitter) about `pivot`, and
+// tinted by `tint` (P.tint, or the copy's own).
+static inline splat::Piece samplePiece(float2 cp, float2 shift, float3 jit, float2 pivot, float4 tint,
+                                       constant SplatPieceUniforms& P,
                                        texture2d<float, access::sample> pBase,
                                        texture2d<float, access::sample> pSurf,
                                        texture2d<float, access::sample> pStain,
@@ -1131,7 +1133,7 @@ static inline splat::Piece samplePiece(float2 cp, float2 shift, float3 jit, cons
             float2 o = (splat::f2(float(i), float(j)) + 0.5f) / float(n) - 0.5f;
             float2 d = cp + o - P.center;
             float2 q = splat::f2(dot(P.axisX, d), dot(P.axisY, d)) + P.size * 0.5f - shift;
-            q = splat::pieceCopyLocal(q, P.size, jit);
+            q = splat::pieceCopyLocal(q, pivot, jit);
             float2 uv = q / P.size;
             float left = pTear.sample(e, uv).x;
             acc.base += pBase.sample(s, uv) * left;
@@ -1145,7 +1147,7 @@ static inline splat::Piece samplePiece(float2 cp, float2 shift, float3 jit, cons
     }
     float k = 1.0f / float(n * n);
     acc.base *= k; acc.surf *= k; acc.stain *= k; acc.lead *= k; acc.oil *= k;
-    return splat::pieceAdjusted(acc, P.hue, P.tint);
+    return splat::pieceAdjusted(acc, P.hue, tint);
 }
 
 // Places the piece where it has been moved, turned and scaled to. Over
@@ -1185,11 +1187,13 @@ kernel void k_placePiece(constant SplatUniforms& U                   [[buffer(BU
         for (int kx = copies.lo.x; kx <= copies.hi.x; ++kx) {
             float2 off = P.warp > 0.0f ? W.offset[splat::pieceCopyIndex(kx, ky, P.grid)] : float2(0.0f);
             float2 shift = splat::pieceCopyShift(kx, ky, P.stepX, P.stepY, off);
-            float3 jit = splat::pieceCopyJitter(kx, ky, P.jitter);
-            float2 qk = splat::pieceCopyLocal(q - shift, P.size, jit);
+            float3 jit = splat::pieceCopyJitter(kx, ky, P.jitter, W.scale);
+            float2 qk = splat::pieceCopyLocal(q - shift, W.pivot, jit);
             float reach = margin / jit.z;
             if (qk.x < -reach || qk.y < -reach || qk.x > P.size.x + reach || qk.y > P.size.y + reach) continue;
-            splat::Piece piece = samplePiece(cp, shift, jit, P, pBase, pSurf, pStain, pLead, pOil, pTear);
+            int t = splat::pieceCopyTint(kx, ky, P.jitter, min(W.tintCount, SPLAT_PIECE_TINTS_MAX));
+            float4 tint = t >= 0 ? W.tints[t] : P.tint;
+            splat::Piece piece = samplePiece(cp, shift, jit, W.pivot, tint, P, pBase, pSurf, pStain, pLead, pOil, pTear);
             if (splat::pieceIsEmpty(piece)) continue;
             if (!read) {
                 o.base = base.read(c);
@@ -1534,7 +1538,7 @@ fragment float4 f_display(DisplayVertexOut in                     [[stage_in]],
         for (int kx = copies.lo.x; kx <= copies.hi.x; ++kx) {
             float2 off = D.pieceWarp > 0.0f ? W.offset[splat::pieceCopyIndex(kx, ky, D.pieceGrid)] : float2(0.0f);
             float2 q = q0 - splat::pieceCopyShift(kx, ky, D.pieceStepX, D.pieceStepY, off);
-            q = splat::pieceCopyLocal(q, D.pieceSize, splat::pieceCopyJitter(kx, ky, D.pieceJitter));
+            q = splat::pieceCopyLocal(q, W.pivot, splat::pieceCopyJitter(kx, ky, D.pieceJitter, W.scale));
             if (q.x > -2.0f && q.y > -2.0f && q.x < D.pieceSize.x + 2.0f && q.y < D.pieceSize.y + 2.0f) {
                 float2 uv = q / D.pieceSize;
                 // What tearing has left of it (see samplePiece).
@@ -1546,7 +1550,8 @@ fragment float4 f_display(DisplayVertexOut in                     [[stage_in]],
                 piece.stain = pStain.sample(s, uv) * left;
                 piece.lead = pLead.sample(s, uv) * left;
                 piece.oil = pOil.sample(s, uv) * left;
-                piece = splat::pieceAdjusted(piece, D.pieceHue, D.pieceTint);
+                int t = splat::pieceCopyTint(kx, ky, D.pieceJitter, min(W.tintCount, SPLAT_PIECE_TINTS_MAX));
+                piece = splat::pieceAdjusted(piece, D.pieceHue, t >= 0 ? W.tints[t] : D.pieceTint);
                 if (!splat::pieceIsEmpty(piece)) {
                     float4 look = splat::pieceLook(piece);
                     float3 under = splat::srgbToLinear(c.xyz);

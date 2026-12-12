@@ -472,10 +472,17 @@ void colourAndRepeat(const std::string& dir)
     std::printf("skewed and pushed copies against placing four times: mean %.3f, worst %.0f levels\n", rs.mean, rs.worst);
     check(rs.mean < 0.05 && rs.worst <= 2, "a skewed grid with a copy pushed off it lands where each copy should");
 
-    // Rotate and Scale: each copy of a 2 x 2 grid turned and sized by its
-    // own hash of the grid's seed, against the piece placed four times in
-    // turn, each turned and sized by the same amounts about its centre.
+    // Rotate, Scale and Tint: each copy of a 2 x 2 grid turned and sized
+    // by its own hash of the grid's seed about a pivot off the piece's
+    // middle (the middle of a frame cropped or drawn out past it), and
+    // tinted with one of three tints, against the piece placed four times
+    // in turn, each turned and sized by the same amounts about that pivot
+    // and tinted the same.
     float jitterCode = float(12345 * 4 + 3);
+    const float jitterScale = 0.2f;
+    float4 tints[3] = {splat::f4(0.9f, 0.2f, 0.1f, 1.0f), splat::f4(0.1f, 0.5f, 0.9f, 1.0f),
+                       splat::f4(0.2f, 0.8f, 0.3f, 0.6f)};
+    int picks[4];
     auto jittered = [&](bool asGrid, std::vector<uint8_t>& out) {
         Engine e;
         e.init(440, 420, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
@@ -485,19 +492,32 @@ void colourAndRepeat(const std::string& dir)
         float2 sx = splat::f2(p.P.size.x * 1.45f, 0.0f);
         float2 sy = splat::f2(0.0f, p.P.size.y * 1.45f);
         float2 at = splat::f2(120, 110);
+        float2 pivot = p.P.size * 0.5f + splat::f2(p.P.size.x * 0.3f, -p.P.size.y * 0.2f);
         if (asGrid) {
             p.P.stepX = sx;
             p.P.stepY = sy;
             p.P.grid = int4{0, 0, 1, 1};
             p.P.jitter = jitterCode;
-            p.P.jitterReach = splat::length(p.P.size) * (0.5f + splat::PIECE_JITTER_SCALE);
+            p.P.jitterReach = splat::length(p.P.size) * (1.0f + jitterScale);
+            p.W.pivot = pivot;
+            p.W.scale = jitterScale;
+            p.W.tintCount = 3;
+            for (int k = 0; k < 3; ++k) p.W.tints[k] = tints[k];
             Engine::pieceMapping(p, at, 1, 0);
             e.placePiece(p);
         } else {
             for (int j = 0; j <= 1; ++j)
                 for (int i = 0; i <= 1; ++i) {
-                    float3 jit = splat::pieceCopyJitter(i, j, jitterCode);
-                    Engine::pieceMapping(p, at + sx * float(i) + sy * float(j), jit.z, std::atan2(jit.y, jit.x));
+                    float3 jit = splat::pieceCopyJitter(i, j, jitterCode, jitterScale);
+                    // Turned and sized about the pivot: the piece's middle
+                    // goes where the turn takes it.
+                    float2 v = pivot - p.P.size * 0.5f;
+                    float2 turned = splat::f2(jit.x * v.x - jit.y * v.y, jit.y * v.x + jit.x * v.y) * jit.z;
+                    int t = splat::pieceCopyTint(i, j, jitterCode, 3);
+                    picks[j * 2 + i] = t;
+                    p.P.tint = tints[t];
+                    Engine::pieceMapping(p, at + sx * float(i) + sy * float(j) + v - turned, jit.z,
+                                         std::atan2(jit.y, jit.x));
                     p.P.taps = 1;
                     e.placePiece(p);
                 }
@@ -509,13 +529,24 @@ void colourAndRepeat(const std::string& dir)
     jittered(true, jitGrid);
     jittered(false, jitInTurn);
     Diff jd = diff(jitGrid, 440, 0, 0, jitInTurn, 440, 0, 0, 440, 420);
-    float3 j00 = splat::pieceCopyJitter(0, 0, jitterCode), j11 = splat::pieceCopyJitter(1, 1, jitterCode);
-    std::printf("turned and sized copies: (0,0) %.0f deg x%.3f, (1,1) %.0f deg x%.3f; against placing four times: mean %.3f, worst %.0f levels\n",
-                std::atan2(j00.y, j00.x) * 57.2958f, j00.z, std::atan2(j11.y, j11.x) * 57.2958f, j11.z, jd.mean, jd.worst);
-    check(std::abs(j00.z - 1.0f) <= splat::PIECE_JITTER_SCALE + 1e-4f && std::abs(j11.z - 1.0f) <= splat::PIECE_JITTER_SCALE + 1e-4f,
-          "each copy is sized within 2% either way");
+    float3 j00 = splat::pieceCopyJitter(0, 0, jitterCode, jitterScale), j11 = splat::pieceCopyJitter(1, 1, jitterCode, jitterScale);
+    std::printf("turned and sized copies: (0,0) %.0f deg x%.3f, (1,1) %.0f deg x%.3f; tints %d %d %d %d; against placing four times: mean %.3f, worst %.0f levels\n",
+                std::atan2(j00.y, j00.x) * 57.2958f, j00.z, std::atan2(j11.y, j11.x) * 57.2958f, j11.z,
+                picks[0], picks[1], picks[2], picks[3], jd.mean, jd.worst);
+    check(std::abs(j00.z - 1.0f) <= jitterScale + 1e-4f && std::abs(j11.z - 1.0f) <= jitterScale + 1e-4f,
+          "each copy is sized within the Scale amount either way");
     check(std::abs(std::atan2(j00.y, j00.x) - std::atan2(j11.y, j11.x)) > 0.05f, "the copies are turned by different amounts");
-    check(jd.mean < 0.05 && jd.worst <= 2, "a turned and sized copy lands as the piece placed turned and sized there");
+    check(picks[0] != picks[1] || picks[1] != picks[2] || picks[2] != picks[3], "the copies take different tints");
+    check(jd.mean < 0.05 && jd.worst <= 2, "a turned, sized and tinted copy lands as the piece placed turned, sized and tinted there");
+    // Scale's amount: a copy's size stays inside it at every amount, and
+    // the most it goes is held to PIECE_JITTER_SCALE_MAX.
+    bool inside = true;
+    for (float a : {0.02f, 0.2f, 0.5f, 0.9f, 2.0f})
+        for (int k = 0; k < 64; ++k) {
+            float z = splat::pieceCopyJitter(k % 8, k / 8, float(777 * 4 + 2), a).z;
+            if (std::abs(z - 1.0f) > std::min(a, splat::PIECE_JITTER_SCALE_MAX) + 1e-4f || z <= 0.0f) inside = false;
+        }
+    check(inside, "a copy's size stays within the Scale amount, and above zero");
 }
 
 

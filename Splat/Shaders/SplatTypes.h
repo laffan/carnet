@@ -320,10 +320,11 @@ typedef struct {
     // i * stepX + j * stepY piece pixels from the piece, plus its offset
     // in SplatPieceWarp when `warp` > 0 (the longest offset, piece pixels;
     // see splat::pieceCopiesAt; grid all zero: the piece alone). Each
-    // copy may also be turned and sized at random about its middle:
-    // `jitter` is seed * 4 + flags (1 turned, 2 sized; 0: neither, see
-    // splat::pieceCopyJitter), and `jitterReach` how far past its box a
-    // copy so turned and sized can reach (piece pixels).
+    // copy may also be turned, sized and tinted at random: `jitter` is
+    // seed * 4 + flags (1 turned, 2 sized; 0 with no seed: none, see
+    // splat::pieceCopyJitter, and SplatPieceWarp for the turns' pivot,
+    // how far they size and the tints), and `jitterReach` how far past
+    // its box a copy so turned and sized can reach (piece pixels).
     simd_float4 tint;
     simd_float2 stepX;
     float hue;
@@ -334,13 +335,25 @@ typedef struct {
     float jitterReach;
 } SplatPieceUniforms;        // 112 bytes
 
-// Each copy's offset from its place on the grid (piece pixels), row by
-// row from the grid's first column and row (BUF_PIECE_WARP, and buffer 1
-// of f_display), read only when the piece's `warp` is above zero.
+// How the copies differ from one another (BUF_PIECE_WARP, and buffer 1
+// of f_display). `offset`: each copy's offset from its place on the grid
+// (piece pixels), row by row from the grid's first column and row, read
+// only when the piece's `warp` is above zero. The rest is read only when
+// the piece's `jitter` is set (see splat::pieceCopyJitter): `pivot`, the
+// piece pixel each copy turns and sizes about (the middle of the frame
+// the copies are spaced by); `scale`, how much larger or smaller a copy
+// may be (a share of its size, Scale); and `tints`, the first
+// `tintCount` of which the copies pick from at random (Tint; rgb sRGB,
+// w how far, as SplatPieceUniforms' tint; none: each keeps the piece's).
 #define SPLAT_PIECE_COPIES_MAX 400
+#define SPLAT_PIECE_TINTS_MAX 16
 typedef struct {
     simd_float2 offset[SPLAT_PIECE_COPIES_MAX];
-} SplatPieceWarp;            // 3200 bytes
+    simd_float4 tints[SPLAT_PIECE_TINTS_MAX];
+    simd_float2 pivot;
+    float scale;
+    int   tintCount;
+} SplatPieceWarp;            // 3472 bytes
 
 // ---------------------------------------------------------------------------
 // The tear tool (k_tear): one stretch of a pull from a to b (x, y and the

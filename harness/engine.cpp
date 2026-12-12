@@ -1086,8 +1086,8 @@ void Engine::placePiece(const PieceTex& piece, bool wetPaint)
                 for (int kx = copies.lo.x; kx <= copies.hi.x; ++kx) {
                     float2 woff = P.warp > 0.0f ? piece.W.offset[splat::pieceCopyIndex(kx, ky, P.grid)] : f2(0.0f, 0.0f);
                     float2 shift = splat::pieceCopyShift(kx, ky, P.stepX, P.stepY, woff);
-                    float3 jit = splat::pieceCopyJitter(kx, ky, P.jitter);
-                    float2 qk = splat::pieceCopyLocal(qc - shift, P.size, jit);
+                    float3 jit = splat::pieceCopyJitter(kx, ky, P.jitter, piece.W.scale);
+                    float2 qk = splat::pieceCopyLocal(qc - shift, piece.W.pivot, jit);
                     float reach = margin / jit.z;
                     if (qk.x < -reach || qk.y < -reach || qk.x > P.size.x + reach || qk.y > P.size.y + reach) continue;
                     splat::Piece acc{};
@@ -1096,7 +1096,7 @@ void Engine::placePiece(const PieceTex& piece, bool wetPaint)
                             float2 off = (f2(float(i), float(j)) + 0.5f) / float(n) - 0.5f;
                             float2 d = cp + off - P.center;
                             float2 q = f2(splat::dot(P.axisX, d), splat::dot(P.axisY, d)) + P.size * 0.5f - shift;
-                            q = splat::pieceCopyLocal(q, P.size, jit);
+                            q = splat::pieceCopyLocal(q, piece.W.pivot, jit);
                             float2 uv = q / P.size;
                             acc.base += sampleZero(piece.base, uv);
                             if (P.image == 0) {
@@ -1108,7 +1108,8 @@ void Engine::placePiece(const PieceTex& piece, bool wetPaint)
                         }
                     float k = 1.0f / float(n * n);
                     acc.base *= k; acc.surf *= k; acc.stain *= k; acc.lead *= k; acc.oil *= k;
-                    acc = splat::pieceAdjusted(acc, P.hue, P.tint);
+                    int t = splat::pieceCopyTint(kx, ky, P.jitter, std::min(piece.W.tintCount, SPLAT_PIECE_TINTS_MAX));
+                    acc = splat::pieceAdjusted(acc, P.hue, t >= 0 ? piece.W.tints[t] : P.tint);
                     if (splat::pieceIsEmpty(acc)) continue;
                     if (!read) {
                         o = splat::PieceCanvas{base.read(x, y), surf.read(x, y), stain.read(x, y), lead.read(x, y),

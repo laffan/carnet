@@ -1153,13 +1153,26 @@ final class Renderer: NSObject, MTKViewDelegate {
         /// Its repeats as recorded: the piece is recorded as the kept part,
         /// so a grid spaced by a frame drawn out past it is rescaled to
         /// put every copy where it shows.
+        /// Copies turned or sized at random turn about the frame's middle,
+        /// so the recorded grid says where that is from the kept part's.
         var recordedStyle: PieceStyle {
-            guard frame != nil, var g = style.grid else { return style }
+            guard var g = style.grid else { return style }
             let b = contentBox
-            g = g.rescaled(from: tileSize, to: SIMD2<Float>(b.z - b.x, b.w - b.y))
+            let kept = SIMD2<Float>(b.z - b.x, b.w - b.y)
+            if frame != nil { g = g.rescaled(from: tileSize, to: kept) }
+            if g.rotates || g.scales, kept.x > 0, kept.y > 0 {
+                g.pivot = (copyPivot(g) - SIMD2<Float>((b.x + b.z) * 0.5, (b.y + b.w) * 0.5)) / kept
+            }
             var out = style
             out.grid = g
             return out
+        }
+        /// Where copies of grid `g` turn and size about (piece pixels): the
+        /// frame's middle, or where the grid puts it from there.
+        func copyPivot(_ g: PieceGrid? = nil) -> SIMD2<Float> {
+            let b = box
+            let pivot = (g ?? style.grid)?.pivot ?? .zero
+            return SIMD2<Float>((b.x + b.z) * 0.5, (b.y + b.w) * 0.5) + pivot * size
         }
         /// The grid its copies' offsets were last worked out for, and them.
         private var warpGrid: PieceGrid?
@@ -2126,7 +2139,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 hi = pointwiseMax(hi, q + h)
             }
             // Copies turned or sized at random reach past their boxes.
-            let reach = g.jitterReach(size: p.size)
+            let reach = g.jitterReach(size: p.size, content: p.contentBox, pivot: p.copyPivot(g))
             lo -= SIMD2<Float>(repeating: reach)
             hi += SIMD2<Float>(repeating: reach)
         }
@@ -2174,18 +2187,40 @@ final class Renderer: NSObject, MTKViewDelegate {
                     P.warp = far.isFinite && far > 1e-3 ? far : 0
                 }
                 P.jitter = g.jitterCode
-                P.jitterReach = g.jitterReach(size: p.size)
+                P.jitterReach = g.jitterReach(size: p.size, content: p.contentBox, pivot: p.copyPivot(g))
             }
         }
         return P
     }
 
-    /// Each copy's offset off its grid, as SplatPieceWarp holds them (all
-    /// zero unless the piece is placed or shown styled with a warped grid).
-    private func pieceWarp(_ p: Piece?, styled: Bool) -> [SIMD2<Float>] {
-        var out = [SIMD2<Float>](repeating: .zero, count: Int(SPLAT_PIECE_COPIES_MAX))
-        if styled, let w = p?.copyWarp() {
-            for (k, v) in w.prefix(out.count).enumerated() { out[k] = v }
+    /// How the copies differ, as SplatPieceWarp holds it: each copy's
+    /// offset off its grid (all zero unless the piece is placed or shown
+    /// styled with a warped grid), and the turns' pivot, Scale's amount
+    /// and the tints picked from (read only with copies jittered).
+    private func pieceWarp(_ p: Piece?, styled: Bool) -> SplatPieceWarp {
+        var out = SplatPieceWarp()
+        guard styled, let p = p else { return out }
+        if let w = p.copyWarp() {
+            withUnsafeMutableBytes(of: &out.offset) { b in
+                let v = b.bindMemory(to: SIMD2<Float>.self)
+                for (k, o) in w.prefix(v.count).enumerated() { v[k] = o }
+            }
+        }
+        if let g = p.style.grid, g.count > 1, g.isJittered {
+            out.pivot = p.copyPivot(g)
+            out.scale = g.clampedScaleAmount
+            if g.isTinted {
+                // As strong as the piece's own tint, or wholly with none.
+                let w = p.style.tint.w > 0 ? min(p.style.tint.w, 1) : 1
+                let tints = Array(g.tints.prefix(PieceGrid.maxTints))
+                withUnsafeMutableBytes(of: &out.tints) { b in
+                    let v = b.bindMemory(to: SIMD4<Float>.self)
+                    for (k, t) in tints.prefix(v.count).enumerated() {
+                        v[k] = SIMD4<Float>(t.clamped(lowerBound: .zero, upperBound: SIMD3<Float>(repeating: 1)), w)
+                    }
+                }
+                out.tintCount = Int32(min(tints.count, Int(SPLAT_PIECE_TINTS_MAX)))
+            }
         }
         return out
     }
@@ -3194,10 +3229,8 @@ final class Renderer: NSObject, MTKViewDelegate {
                 }
                 re.setRenderPipelineState(pipe)
                 re.setFragmentBytes(&du, length: MemoryLayout<SplatDisplayUniforms>.stride, index: 0)
-                let warp = pieceWarp(floating?.0, styled: true)
-                warp.withUnsafeBytes { b in
-                    re.setFragmentBytes(b.baseAddress!, length: MemoryLayout<SplatPieceWarp>.size, index: 1)
-                }
+                var warp = pieceWarp(floating?.0, styled: true)
+                re.setFragmentBytes(&warp, length: MemoryLayout<SplatPieceWarp>.stride, index: 1)
                 re.setFragmentTexture(display, index: 0)
                 re.setFragmentTexture(preview?.1 ?? display, index: 1)
                 re.setFragmentTexture(preview?.2 ?? display, index: 2)
@@ -3831,10 +3864,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         re.setRenderPipelineState(pipe)
         re.setFragmentBytes(&du, length: MemoryLayout<SplatDisplayUniforms>.stride, index: 0)
         // No piece: the copies' warp is all zero, but f_display reads it.
-        let warp = pieceWarp(nil, styled: false)
-        warp.withUnsafeBytes { b in
-            re.setFragmentBytes(b.baseAddress!, length: MemoryLayout<SplatPieceWarp>.size, index: 1)
-        }
+        var warp = pieceWarp(nil, styled: false)
+        re.setFragmentBytes(&warp, length: MemoryLayout<SplatPieceWarp>.stride, index: 1)
         for i in 0...12 { re.setFragmentTexture(display, index: i) }
         re.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         re.endEncoding()
@@ -4150,10 +4181,8 @@ final class Renderer: NSObject, MTKViewDelegate {
                            styled: Bool = false) {
         var P = pieceUniforms(p, at: pose, styled: styled)
         enc.setBytes(&P, length: MemoryLayout<SplatPieceUniforms>.stride, index: Int(BUF_PIECE))
-        let warp = pieceWarp(p, styled: styled)
-        warp.withUnsafeBytes { b in
-            enc.setBytes(b.baseAddress!, length: MemoryLayout<SplatPieceWarp>.size, index: Int(BUF_PIECE_WARP))
-        }
+        var warp = pieceWarp(p, styled: styled)
+        enc.setBytes(&warp, length: MemoryLayout<SplatPieceWarp>.stride, index: Int(BUF_PIECE_WARP))
         let empty = emptyPiece ?? p.base
         enc.setTexture(p.base, index: Int(TEX_PIECE_BASE))
         enc.setTexture(p.surf ?? empty, index: Int(TEX_PIECE_SURF))
