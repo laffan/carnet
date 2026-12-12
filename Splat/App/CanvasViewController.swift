@@ -12,8 +12,8 @@
 // up or down to change it; the ink brush's include the dry time and Dry),
 // and below them the saved presets (+ saves the current tool). Hold a
 // preset to put the presets in order or delete it.
-// Under the sidebar's buttons hangs a torn sheet of scratch paper, a
-// canvas of its own: the Pencil tries colours on it, and a finger slides
+// Under the sidebar's buttons hangs a sheet of scratch paper, torn on
+// three sides and cut by the screen's left edge, a canvas of its own: the Pencil tries colours on it, and a finger slides
 // the sidebar with it (see buildScratchPaper).
 // Two fingers slide the page on the screen (zoomed in, they move the
 // view over it), or twist to turn the page (as a notebook turned on a
@@ -528,8 +528,9 @@ final class CanvasViewController: UIViewController {
     /// from it; two- and three-finger taps undo and redo. Its paint dries
     /// as the page's does, Undo takes back its strokes in turn with the
     /// page's, and Clear Scratch Paper (in the menu) takes it all off; it
-    /// is not saved. Its edges are torn as the tear tool tears a piece
-    /// (see TornPaper).
+    /// is not saved. Its top, right and bottom edges are torn as the tear
+    /// tool tears a piece (see TornPaper); its left edge runs on off the
+    /// screen, cut straight by its edge as the tools' pictures are.
     private func buildScratchPaper(device: MTLDevice) {
         guard let sr = Renderer(device: device) else { return }
         let sv = CanvasView(frame: CGRect(x: 0, y: 0, width: Self.sidebarWidth, height: 100), device: device)
@@ -612,14 +613,15 @@ final class CanvasViewController: UIViewController {
         tearScratchEdges(size: b.size, scale: scale)
     }
 
-    /// Masks the sheet with torn edges for its size (worked out off the
-    /// main thread; the newest size wins).
+    /// Masks the sheet with torn top, right and bottom edges for its size
+    /// (worked out off the main thread; the newest size wins). The left
+    /// edge is the screen's, not torn.
     private func tearScratchEdges(size: CGSize, scale: CGFloat) {
         guard let sv = scratchView, size != scratchMaskSize else { return }
         scratchMaskSize = size
         let w = Int((size.width * scale).rounded()), h = Int((size.height * scale).rounded())
         // As the tear tool tears at a medium press (12 points), the torn
-        // line wandering about 9 points in from each edge.
+        // line wandering about 9 points in from each torn edge.
         let radius = Float(12 * scale), inset = Float(9 * scale)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let image = TornPaper.mask(width: w, height: h, radius: radius, inset: inset)
@@ -4875,18 +4877,19 @@ final class EyedropperMagnifier: UIView {
 /// and the noise under it in SplatCore.h, worked out here on the CPU for
 /// a picture used once).
 enum TornPaper {
-    /// A mask for a sheet `width` x `height` pixels torn along all four
-    /// edges, as by pulls of the tear tool `radius` pixels wide just
-    /// outside it, so the torn line wanders about `inset` pixels in: white,
-    /// its alpha what is left of the paper (premultiplied sRGB RGBA).
+    /// A mask for a sheet `width` x `height` pixels torn along its top,
+    /// right and bottom edges, as by pulls of the tear tool `radius` pixels
+    /// wide just outside it, so the torn line wanders about `inset` pixels
+    /// in: white, its alpha what is left of the paper (premultiplied sRGB
+    /// RGBA). The left edge is left whole, to be cut by the screen's edge
+    /// (the top and bottom tears run on past it).
     static func mask(width w: Int, height h: Int, radius r: Float, inset: Float) -> CGImage? {
         guard w > 0, h > 0, r > 0 else { return nil }
         let W = Float(w), H = Float(h)
         let near = inset - r, far = W + r - inset, foot = H + r - inset
         let past = r * 4
-        // Left, right, top and bottom.
+        // Right, top and bottom.
         let pulls: [(SIMD3<Float>, SIMD3<Float>)] = [
-            (SIMD3(near, -past, r), SIMD3(near, H + past, r)),
             (SIMD3(far, -past, r), SIMD3(far, H + past, r)),
             (SIMD3(-past, near, r), SIMD3(W + past, near, r)),
             (SIMD3(-past, foot, r), SIMD3(W + past, foot, r)),
