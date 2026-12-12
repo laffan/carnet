@@ -460,7 +460,6 @@ final class Renderer: NSObject, MTKViewDelegate {
         case snapshot(completion: (UUID, CanvasSnapshot?) -> Void)
         case restore(StrokeDocument, CanvasSnapshot)
         case export(transparent: Bool, completion: (Data?) -> Void)
-        case shownPicture(completion: (CGImage?) -> Void)
         case thumbnail(maxSide: Int, completion: (Data?, Int, Int) -> Void)
         case paperSwatch(width: Int, height: Int, completion: (CGImage?) -> Void)
         case pick(center: SIMD2<Int>, radius: Int, completion: (SIMD3<Float>?) -> Void)
@@ -503,14 +502,11 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// Draws a notebook page's fold, a faint line down the middle of the
     /// view (never into the canvas). Main thread.
     var showsFold = false { didSet { if showsFold != oldValue { needsPresent = true } } }
-    /// The canvas shows its marks alone over `backdrop`, and is clear
-    /// outside it: a picture (the notebook cover's leather), or for the
-    /// background sheet one pixel of `backdropColor` (sRGB 0...1)
-    /// stretched over the canvas.
+    /// The canvas shows its marks alone over `backdrop` (the notebook
+    /// cover's leather), and is clear outside it.
     private(set) var backdrop: MTLTexture?
-    private(set) var backdropColor: SIMD3<Float>?
     /// What shows past the canvas's edge, premultiplied: the gutter's grey,
-    /// or clear where the background sheet lies under this canvas. Main thread.
+    /// or clear where the scratch paper lies under this canvas. Main thread.
     var gutterColor = SIMD4<Float>(0.17, 0.17, 0.18, 1) { didSet { if gutterColor != oldValue { needsPresent = true } } }
     /// A layered scrap (opened from a PSD): the layers under and over the
     /// open one, flattened (sRGB, premultiplied, canvas sized), which the
@@ -767,7 +763,6 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// `width` x `height`, stretched over the canvas), as the notebook
     /// cover's leather; nil puts them back on their paper.
     func setBackdrop(_ rgba: [UInt8]?, width: Int, height: Int) {
-        backdropColor = nil
         guard let rgba = rgba, width > 0, height > 0, rgba.count >= width * height * 4 else {
             backdrop = nil
             needsFullComposite = true
@@ -779,36 +774,6 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         needsFullComposite = true
         needsPresent = true
-    }
-
-    /// Lays the canvas's marks over a flat colour (sRGB 0...1), as the
-    /// background sheet is, or back on its paper with nil.
-    func setBackdropColor(_ rgb: SIMD3<Float>?) {
-        backdropColor = rgb
-        if let rgb = rgb {
-            let c = rgb.clamped(lowerBound: SIMD3<Float>(repeating: 0), upperBound: SIMD3<Float>(repeating: 1))
-            var px: [UInt8] = [UInt8(c.x * 255 + 0.5), UInt8(c.y * 255 + 0.5), UInt8(c.z * 255 + 0.5), 255]
-            backdrop = px.withUnsafeMutableBytes { b in
-                uploadedTexture(.rgba8Unorm, 1, 1, bytes: b.baseAddress!, bytesPerRow: 4)
-            }
-        } else {
-            backdrop = nil
-        }
-        needsFullComposite = true
-        needsPresent = true
-    }
-
-    /// The marks on white with how much they hide (sRGB bytes, as the
-    /// display holds them on a backdrop) as shown over the backdrop's
-    /// colour: transparent media multiply it, opaque paint covers it.
-    private static func overBackdrop(_ px: UnsafeMutablePointer<UInt8>, _ o: Int, _ t: SIMD3<Float>) {
-        let a = Float(px[o + 3]) / 255
-        for k in 0..<3 {
-            let m = Float(px[o + k]) / 255
-            let shown = t[k] * m * (1 - a) + m * a
-            px[o + k] = UInt8(min(max(shown, 0), 1) * 255 + 0.5)
-        }
-        px[o + 3] = 255
     }
 
     /// Shows the canvas as one layer of a layered scrap, between `under`
@@ -869,26 +834,6 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// `completion` runs on the main queue.
     func export(transparent: Bool, completion: @escaping (Data?) -> Void) {
         enqueue(.export(transparent: transparent, completion: completion))
-    }
-
-    /// The whole canvas as it is shown, canvas pixels, opaque: the page
-    /// with its paper (as JPEG has it), or over a backdrop, the marks on
-    /// its colour (the background sheet). `completion` runs on the main
-    /// queue.
-    func shownPicture(completion: @escaping (CGImage?) -> Void) {
-        enqueue(.shownPicture(completion: completion))
-    }
-
-    /// Where the page lies in the view (UIKit points) when it rests
-    /// fitted between the bars: zoom 1, not slid or turned.
-    func restingPageFrame(scale: CGFloat) -> CGRect {
-        guard canvasWidth > 0, scale > 0 else { return .zero }
-        let a = fitArea()
-        let s = fitScale(a)
-        let size = SIMD2<Float>(Float(canvasWidth), Float(canvasHeight)) * s
-        let o = a.origin + (a.size - size) * 0.5
-        let k = 1 / Float(scale)
-        return CGRect(x: CGFloat(o.x * k), y: CGFloat(o.y * k), width: CGFloat(size.x * k), height: CGFloat(size.y * k))
     }
 
     /// A small picture of the canvas as it is shown, at most `maxSide`
@@ -977,10 +922,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             blit.endEncoding()
             pixels = buffer
         }
-        let tint = backdropColor
         cb.addCompletedHandler { _ in
-            // The gutter's grey past the canvas; the canvas opaque (over a
-            // backdrop, the marks laid over its colour).
+            // The gutter's grey past the canvas; the canvas opaque.
             var out = [UInt8](repeating: 0, count: side * side * 4)
             for i in stride(from: 0, to: out.count, by: 4) {
                 out[i] = 43; out[i + 1] = 43; out[i + 2] = 46; out[i + 3] = 255
@@ -989,7 +932,6 @@ final class Renderer: NSObject, MTKViewDelegate {
                 for j in 0..<h {
                     for i in 0..<w {
                         let o = j * rowBytes + i * 4
-                        if let t = tint { Renderer.overBackdrop(px, o, t) }
                         let d = ((y0 - origin.y + j) * side + (x0 - origin.x + i)) * 4
                         out[d] = px[o]; out[d + 1] = px[o + 1]; out[d + 2] = px[o + 2]; out[d + 3] = 255
                     }
@@ -3036,8 +2978,6 @@ final class Renderer: NSObject, MTKViewDelegate {
                 encodeSnapshot(cb, completion: completion)
             case .export(let transparent, let completion):
                 encodeExport(cb, compute: &compute, transparent: transparent, completion: completion)
-            case .shownPicture(let completion):
-                encodeExport(cb, compute: &compute, transparent: backdrop != nil, shown: completion) { _ in }
             case .thumbnail(let maxSide, let completion):
                 compute?.endEncoding()
                 compute = nil
@@ -3755,18 +3695,15 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     // MARK: - Export
 
-    /// `shown`: instead of encoding, the picture as the canvas is shown
-    /// over its backdrop's colour (opaque sRGB), for the background sheet.
     private func encodeExport(_ cb: MTLCommandBuffer, compute: inout MTLComputeCommandEncoder?,
-                              transparent: Bool, shown: ((CGImage?) -> Void)? = nil,
-                              completion: @escaping (Data?) -> Void) {
+                              transparent: Bool, completion: @escaping (Data?) -> Void) {
         let w = canvasWidth, h = canvasHeight
         if exportImage == nil { exportImage = makeTexture(.rgba8Unorm, w, h) }
         if exportList == nil { exportList = device.makeBuffer(length: grid.count * 8, options: .storageModeShared) }
         let rowBytes = w * 4
         guard w > 0, h > 0, let image = exportImage, let list = exportList,
               let pixels = device.makeBuffer(length: rowBytes * h, options: .storageModeShared) else {
-            DispatchQueue.main.async { completion(nil); shown?(nil) }
+            DispatchQueue.main.async { completion(nil) }
             return
         }
         let entries = list.contents().assumingMemoryBound(to: SIMD2<UInt32>.self)
@@ -3806,30 +3743,12 @@ final class Renderer: NSObject, MTKViewDelegate {
                   sourceSize: MTLSize(width: w, height: h, depth: 1), to: pixels, destinationOffset: 0,
                   destinationBytesPerRow: rowBytes, destinationBytesPerImage: rowBytes * h)
         blit.endEncoding()
-        let tint = backdropColor
         cb.addCompletedHandler { _ in
             DispatchQueue.global(qos: .userInitiated).async {
-                if let shown = shown {
-                    let px = pixels.contents().assumingMemoryBound(to: UInt8.self)
-                    if let t = tint { for i in 0..<(w * h) { Renderer.overBackdrop(px, i * 4, t) } }
-                    let picture = Renderer.opaqueImage(Data(bytes: px, count: rowBytes * h), width: w, height: h)
-                    DispatchQueue.main.async { shown(picture) }
-                    return
-                }
                 let data = ImageExport.encode(pixels.contents(), width: w, height: h, transparent: transparent)
                 DispatchQueue.main.async { completion(data) }
             }
         }
-    }
-
-    /// Opaque sRGB RGBA bytes, rows top to bottom, as a picture.
-    private static func opaqueImage(_ data: Data, width: Int, height: Int) -> CGImage? {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let provider = CGDataProvider(data: data as CFData) else { return nil }
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                       bytesPerRow: width * 4, space: space,
-                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
     // MARK: - Thumbnail
@@ -3967,11 +3886,8 @@ final class Renderer: NSObject, MTKViewDelegate {
                   sourceSize: MTLSize(width: w, height: h, depth: 1), to: pixels, destinationOffset: 0,
                   destinationBytesPerRow: rowBytes, destinationBytesPerImage: rowBytes * h)
         blit.endEncoding()
-        let tint = backdropColor
         cb.addCompletedHandler { _ in
-            // The display texture is sRGB RGBA bytes (over a backdrop, the
-            // marks on white: laid over its colour first); average in
-            // linear light.
+            // The display texture is sRGB RGBA bytes; average in linear light.
             func linear(_ v: UInt8) -> Float {
                 let c = Float(v) / 255
                 return c <= 0.04045 ? c / 12.92 : powf((c + 0.055) / 1.055, 2.4)
@@ -3989,7 +3905,6 @@ final class Renderer: NSObject, MTKViewDelegate {
                     let dx = Float(x0 + i - center.x), dy = Float(y0 + j - center.y)
                     guard dx * dx + dy * dy <= reach else { continue }
                     let o = j * rowBytes + i * 4
-                    if let t = tint { Renderer.overBackdrop(px, o, t) }
                     sum += SIMD3<Float>(linear(px[o]), linear(px[o + 1]), linear(px[o + 2]))
                     n += 1
                 }

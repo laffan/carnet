@@ -22,14 +22,15 @@ final class CanvasView: MTKView {
     private var heldSamples: [StylusSample] = []
     private var strokeStarted = false
 
-    /// True while the Pencil is down on the canvas, or on the background
-    /// sheet from it (a move-tool touch that has not moved yet does not
+    /// True while the Pencil is down on the canvas, or on the scratch
+    /// paper from it (a move-tool touch that has not moved yet does not
     /// count; see Renderer.isMoving).
     var isDrawing: Bool { (activeTouch != nil && moveStart == nil) || forwarded != nil }
 
-    /// Where a Pencil stroke that starts off the page goes instead: the
-    /// background sheet's canvas under this one, which takes no touches
-    /// of its own. Nil: off the page the Pencil marks nothing.
+    /// Where a Pencil stroke that starts off the page, over it, goes
+    /// instead: the scratch paper's canvas under this one (a strip down
+    /// the screen's left edge), which takes no touches of its own. Off the
+    /// page elsewhere the Pencil marks nothing.
     weak var offPage: CanvasView?
     /// The Pencil touch handed to `offPage`, until it lifts.
     private var forwarded: UITouch?
@@ -178,12 +179,12 @@ final class CanvasView: MTKView {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard activeTouch == nil, forwarded == nil, let t = touches.first(where: { accepts($0) }) else { return }
         // Off the page (round it, or slid or zoomed past it) the stroke
-        // goes on the background sheet, where there is one.
+        // goes on the scratch paper, over it.
         if !moveMode && !cutMode, let r = renderer,
            !r.isInsideFrame(viewPoint: t.location(in: self), scale: contentScaleFactor) {
-            if let sheet = offPage {
+            if !stampMode, let scratch = offPage, !scratch.isHidden, scratch.bounds.contains(t.location(in: scratch)) {
                 forwarded = t
-                sheet.touchesBegan([t], with: event)
+                scratch.touchesBegan([t], with: event)
             }
             return
         }

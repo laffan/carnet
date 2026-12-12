@@ -12,8 +12,9 @@
 // up or down to change it; the ink brush's include the dry time and Dry),
 // and below them the saved presets (+ saves the current tool). Hold a
 // preset to put the presets in order or delete it.
-// Round the page lies the background sheet, a canvas of its own fixed to
-// the screen: the Pencil paints on it off the page (see BackgroundSheet).
+// Under the sidebar lies a strip of scratch paper the height of the
+// screen, a canvas of its own: the Pencil tries colours on it wherever the
+// sidebar has no control (see buildScratchPaper).
 // Two fingers slide the page on the screen (zoomed in, they move the
 // view over it), or twist to turn the page (as a notebook turned on a
 // desk); a two-finger tap undoes. Zoom, under Move, shows the page at 2x.
@@ -53,21 +54,14 @@ final class CanvasViewController: UIViewController {
 
     private var renderer: Renderer?
     private var canvasView: CanvasView?
-    /// The background sheet under the page (see buildBackgroundSheet).
-    private var sheetRenderer: Renderer?
-    private var sheetView: CanvasView?
+    /// The scratch paper under the sidebar (see buildScratchPaper).
+    private var scratchRenderer: Renderer?
+    private var scratchView: CanvasView?
     /// Which canvas each recent stroke went on, oldest first (true: the
-    /// background sheet), so Undo takes back the latest of either; and
-    /// those Undo took back, for Redo.
+    /// scratch paper), so Undo takes back the latest of either; and those
+    /// Undo took back, for Redo.
     private var paintLog: [Bool] = []
     private var undonePaint: [Bool] = []
-    /// The Background tab's colour.
-    private let backgroundWell = UIColorWell()
-    /// Export lays the page on the background sheet (the menu's Include
-    /// Background), kept between launches.
-    private var exportIncludesBackground = UserDefaults.standard.bool(forKey: "ExportIncludesBackground") {
-        didSet { UserDefaults.standard.set(exportIncludesBackground, forKey: "ExportIncludesBackground") }
-    }
 
     private static let toolNames: [ToolKind: String] = [.ink: "Ink brush", .pencil: "Pencil", .oil: "Oil",
                                                         .sponge: "Sponge"]
@@ -338,27 +332,29 @@ final class CanvasViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(white: 0.17, alpha: 1)
+        // The gutter's grey (Renderer.gutterColor), showing round the page.
+        view.backgroundColor = UIColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 1)
 
         guard let device = MTLCreateSystemDefaultDevice(), let r = Renderer(device: device) else {
             showError("Metal is not available on this device.")
             return
         }
         renderer = r
-        buildBackgroundSheet(device: device)
+        buildScratchPaper(device: device)
         let cv = CanvasView(frame: view.bounds, device: device)
         cv.renderer = r
         cv.delegate = r
         cv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        if let sheet = sheetView {
-            // Clear round the page, where the sheet shows through; the
-            // Pencil off the page paints on it.
+        if let scratch = scratchView {
+            // Clear round the page, where the scratch paper shows through
+            // (the view's own grey elsewhere); the Pencil off the page,
+            // over the paper, paints on it.
             cv.isOpaque = false
             cv.layer.isOpaque = false
             cv.backgroundColor = .clear
             cv.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
             r.gutterColor = SIMD4<Float>(0, 0, 0, 0)
-            cv.offPage = sheet
+            cv.offPage = scratch
         }
         view.addSubview(cv)
         canvasView = cv
@@ -410,7 +406,7 @@ final class CanvasViewController: UIViewController {
         canvasGestures = [pan, twist, undoTap, redoTap, hold]
         zoomGestures = [pan, twist]
         cv.onCut = { [weak self] outline in self?.cut(outline) }
-        cv.onStroke = { [weak self] in self?.strokeStarted(onSheet: false) }
+        cv.onStroke = { [weak self] in self?.strokeStarted(onScratch: false) }
         pieceOverlay.renderer = r
         r.onPieceDone = { [weak self] in self?.pieceEnded() }
         pieceOverlay.frame = cv.bounds
@@ -507,150 +503,82 @@ final class CanvasViewController: UIViewController {
         // where they are now, not where they were last time.
         topPanel?.layoutIfNeeded()
         updateCanvasInsets()
-        layoutBackgroundSheet()
+        layoutScratchPaper()
         // Centred, or kept in sight after a turn or resize.
         layoutSidebar()
     }
 
-    // MARK: - Background sheet
+    // MARK: - Scratch paper
 
-    /// The sheet the page lies on, as paper on a larger sheet: a second
-    /// canvas under the page's, fixed to the screen, its marks shown over the Background tab's
-    /// colour. A stroke the Pencil starts off the page goes on it (see
-    /// CanvasView.offPage); the eyedropper reads it off the page. It is
-    /// square, as long as the screen's long side, at half the screen's
-    /// resolution (it is a scrap sheet), so turning the iPad leaves its
-    /// paint where it was. Its paint dries as the page's does, and goes
-    /// with Clean Background; it is not saved.
-    private func buildBackgroundSheet(device: MTLDevice) {
+    /// A strip of dot paper down the screen's left edge, the sidebar's
+    /// width and the window's height, under the sidebar and the page: a
+    /// canvas of its own, fixed to the screen, at a canvas pixel to a
+    /// screen pixel. A stroke the Pencil starts off the page over it goes
+    /// on it (see CanvasView.offPage), where the sidebar has no control
+    /// (see PassThroughView.passesContainers); the eyedropper reads it.
+    /// Its paint dries as the page's does, Undo takes back its strokes in
+    /// turn with the page's, and Clear Scratch Paper (in the menu) takes
+    /// it all off; it is not saved.
+    private func buildScratchPaper(device: MTLDevice) {
         guard let sr = Renderer(device: device) else { return }
-        let sv = CanvasView(frame: view.bounds, device: device)
+        let sv = CanvasView(frame: CGRect(x: 0, y: 0, width: Self.sidebarWidth, height: view.bounds.height),
+                            device: device)
         sv.renderer = sr
         sv.delegate = sr
-        sv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        // Not drawn until it has its canvas (layoutBackgroundSheet).
+        // Not drawn until it has its canvas (layoutScratchPaper).
         sv.isPaused = true
-        // Its strokes come from the page's canvas view.
+        // Its strokes come from the page's canvas view, over it.
         sv.isUserInteractionEnabled = false
-        sv.onStroke = { [weak self] in self?.strokeStarted(onSheet: true) }
-        let c = BackgroundSheet.color
-        sv.clearColor = MTLClearColor(red: Double(c.x), green: Double(c.y), blue: Double(c.z), alpha: 1)
-        sr.setBackdropColor(c)
+        sv.onStroke = { [weak self] in self?.strokeStarted(onScratch: true) }
+        sv.clearColor = MTLClearColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 1)
         view.addSubview(sv)
-        sheetRenderer = sr
-        sheetView = sv
+        scratchRenderer = sr
+        scratchView = sv
     }
 
-    /// Half the screen's resolution: canvas pixels per screen pixel.
-    private static let sheetScale: Float = 0.5
+    /// The scratch paper: white, a light tooth, a 5 mm dot grid.
+    private static let scratchPaper = SurfaceKind(grain: 24, pattern: .dot, spacing: SurfaceKind.usualSpacing,
+                                                  hue: 0, tint: 0, dark: false)
 
-    /// The sheet's canvas, centred on the view; made the first time the
-    /// view is laid out in its window (or on a larger screen).
-    private func layoutBackgroundSheet() {
-        guard let sr = sheetRenderer, let sv = sheetView else { return }
+    /// The strip down the left edge; its canvas is made the first time the
+    /// view is laid out in its window (or on a taller screen), as tall as
+    /// the screen's long side, so turning the iPad keeps its paint where
+    /// it was (what is past the bottom shows again turned back).
+    private func layoutScratchPaper() {
+        guard let sr = scratchRenderer, let sv = scratchView else { return }
         let b = view.bounds
         guard b.width > 0, b.height > 0, view.window != nil else { return }
+        let width = Self.sidebarWidth
+        sv.frame = CGRect(x: 0, y: 0, width: width, height: b.height)
         let scale = sv.contentScaleFactor
-        var side = max(b.width, b.height)
+        var long = max(b.width, b.height)
         if let screen = view.window?.windowScene?.screen {
-            side = max(side, screen.bounds.width, screen.bounds.height)
+            long = max(long, screen.bounds.width, screen.bounds.height)
         }
-        let pixels = Float((side * scale).rounded())
-        if sr.latestDocument.size.x < pixels - 0.5 {
-            _ = sr.newDocument(scale: Self.sheetScale, name: "Background", size: SIMD2<Float>(pixels, pixels))
+        let size = SIMD2<Float>(Float((width * scale).rounded()), Float((long * scale).rounded()))
+        let have = sr.latestDocument.size
+        if have.x < size.x - 0.5 || have.y < size.y - 0.5 {
+            // A canvas pixel to a screen pixel: sharp as the screen.
+            _ = sr.newDocument(scale: 1, name: "Scratch paper", size: size)
+            sr.setSurface(Self.scratchPaper)
+            if let dry = renderer?.document.currentDryTime { sr.setDryTime(dry) }
             paintLog.removeAll { $0 }
             undonePaint.removeAll { $0 }
         }
         sv.isPaused = false
-        // One of its reference pixels to a screen pixel, whatever the
-        // view's shape: the insets run past the view's edges.
-        let shown = CGFloat(sr.latestDocument.size.x) / scale
-        let dx = (b.width - shown) / 2, dy = (b.height - shown) / 2
-        sr.setDisplayInsets(top: dy, left: dx, bottom: dy, right: dx, scale: scale)
+        // A reference pixel to a screen pixel, from the top: on a screen
+        // shorter than the canvas its foot runs past the bottom edge.
+        let shown = CGSize(width: CGFloat(sr.latestDocument.size.x) / scale,
+                           height: CGFloat(sr.latestDocument.size.y) / scale)
+        sr.setDisplayInsets(top: 0, left: 0, bottom: b.height - shown.height, right: width - shown.width, scale: scale)
     }
 
-    /// The Background tab's colour chosen.
-    @objc private func backgroundColorChanged() {
-        guard let c = backgroundWell.selectedColor else { return }
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        c.getRed(&r, green: &g, blue: &b, alpha: &a)
-        let rgb = SIMD3<Float>(Float(r), Float(g), Float(b)).clamped(lowerBound: .zero, upperBound: .one)
-        BackgroundSheet.color = rgb
-        sheetRenderer?.setBackdropColor(rgb)
-        sheetView?.clearColor = MTLClearColor(red: Double(rgb.x), green: Double(rgb.y), blue: Double(rgb.z), alpha: 1)
-    }
-
-    /// Clean Background: all the paint off the sheet.
-    private func cleanBackground() {
-        guard let sr = sheetRenderer else { return }
+    /// Clear Scratch Paper: all the paint off it.
+    private func clearScratchPaper() {
+        guard let sr = scratchRenderer else { return }
         sr.clear()
         paintLog.removeAll { $0 }
         undonePaint.removeAll { $0 }
-    }
-
-    /// The Background tab: the sheet's colour, and Clean Background.
-    private func backgroundPage() -> UIView {
-        let c = BackgroundSheet.color
-        backgroundWell.supportsAlpha = false
-        backgroundWell.title = "Background"
-        backgroundWell.selectedColor = UIColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1)
-        backgroundWell.addTarget(self, action: #selector(backgroundColorChanged), for: .valueChanged)
-        backgroundWell.widthAnchor.constraint(equalToConstant: 36).isActive = true
-        backgroundWell.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        let label = UILabel()
-        label.text = "Colour"
-        label.font = .systemFont(ofSize: 15, weight: .medium)
-        // A few to start from.
-        let presets: [(name: String, rgb: SIMD3<Float>)] = [
-            ("Light grey", BackgroundSheet.standard), ("White", SIMD3(1, 1, 1)), ("Cream", SIMD3(0.96, 0.93, 0.86)),
-            ("Grey", SIMD3(0.62, 0.62, 0.6)), ("Dark grey", SIMD3(0.17, 0.17, 0.18)),
-        ]
-        let swatches = presets.map { preset -> UIButton in
-            let rgb = preset.rgb
-            var config = UIButton.Configuration.plain()
-            config.background.backgroundColor = UIColor(red: CGFloat(rgb.x), green: CGFloat(rgb.y),
-                                                        blue: CGFloat(rgb.z), alpha: 1)
-            config.background.cornerRadius = 14
-            config.background.strokeColor = UIColor(white: 1, alpha: 0.35)
-            config.background.strokeWidth = 1
-            let b = UIButton(configuration: config)
-            b.widthAnchor.constraint(equalToConstant: 28).isActive = true
-            b.heightAnchor.constraint(equalToConstant: 28).isActive = true
-            b.accessibilityLabel = preset.name
-            b.addAction(UIAction { [weak self] _ in
-                guard let self = self else { return }
-                self.backgroundWell.selectedColor = UIColor(red: CGFloat(rgb.x), green: CGFloat(rgb.y),
-                                                            blue: CGFloat(rgb.z), alpha: 1)
-                self.backgroundColorChanged()
-            }, for: .touchUpInside)
-            return b
-        }
-        let colorRow = UIStackView(arrangedSubviews: [label, backgroundWell] + swatches + [UIView()])
-        colorRow.spacing = 10
-        colorRow.alignment = .center
-        colorRow.setCustomSpacing(16, after: backgroundWell)
-
-        var clean = UIButton.Configuration.gray()
-        clean.title = "Clean Background"
-        clean.image = UIImage(systemName: "sparkles")
-        clean.imagePadding = 6
-        clean.cornerStyle = .capsule
-        let cleanButton = UIButton(configuration: clean)
-        cleanButton.accessibilityHint = "Takes all the paint off the background"
-        cleanButton.addAction(UIAction { [weak self] _ in self?.cleanBackground() }, for: .touchUpInside)
-        let cleanRow = UIStackView(arrangedSubviews: [cleanButton, UIView()])
-
-        let note = UILabel()
-        note.text = "Paint off the page to paint on the background. It stays on the screen as the page moves, "
-            + "and isn't saved with drawings."
-        note.font = .systemFont(ofSize: 13)
-        note.textColor = .secondaryLabel
-        note.numberOfLines = 0
-
-        let page = UIStackView(arrangedSubviews: [colorRow, cleanRow, note])
-        page.axis = .vertical
-        page.spacing = 12
-        return page
     }
 
     /// Fits the canvas below the top bar's buttons and right of the
@@ -663,13 +591,14 @@ final class CanvasViewController: UIViewController {
         let m = Self.canvasMargin
         let buttons = row.convert(row.bounds, to: cv)
         let chips = colorHolder.convert(colorHolder.bounds, to: cv)
-        // The page starts at the sidebar column's right edge (the tools'
-        // tips stop just short of it). A fixed figure: where the sidebar
-        // has slid to changes nothing here. Its top edge leaves the
-        // chips' tops showing, the rest tucked under it.
+        // The page starts a margin past the sidebar column (the scratch
+        // paper's right edge; the tools' tips stop just short of it). A
+        // fixed figure: where the sidebar has slid to changes nothing
+        // here. Its top edge leaves the chips' tops showing, the rest
+        // tucked under it.
         let shows = Self.colorBadgeRoom + Self.colorChip - Self.colorTuck
         let top = max(buttons.maxY + buttons.minY, chips.minY + shows)
-        let left: CGFloat = Self.sidebarWidth
+        let left: CGFloat = Self.sidebarWidth + m
         r.setDisplayInsets(top: max(top, m), left: max(left, m), bottom: m, right: m, scale: cv.contentScaleFactor)
         r.cornerRadius = currentNotebook != nil ? Float(Self.pageCornerRadius * cv.contentScaleFactor) : 0
         updateChipMask()
@@ -705,7 +634,7 @@ final class CanvasViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        layoutBackgroundSheet()
+        layoutScratchPaper()
         updateCanvasControls()
         // For Paste (Command-V) and the keys that place a piece.
         becomeFirstResponder()
@@ -723,7 +652,7 @@ final class CanvasViewController: UIViewController {
         // Canvas settings: a dropdown (popover) with a tab per kind of
         // setting: the paper (its tint, texture and appearance), its
         // pattern, then the canvas's scale, with the paper presets under
-        // them; and the background sheet's colour.
+        // them.
         paperControls.onChange = { [weak self] s in self?.surfaceChanged(s) }
         // New canvas at a multiple of the screen's resolution.
         scaleControl.selectedSegmentIndex = 0
@@ -733,16 +662,11 @@ final class CanvasViewController: UIViewController {
         let scalePage = UIStackView(arrangedSubviews: [scaleControl, canvasLabel, canvasDiagram])
         scalePage.axis = .vertical
         scalePage.spacing = 8
-        var tabs: [CanvasSettingsViewController.Tab] = [
+        let settings = CanvasSettingsViewController(tabs: [
             .init(title: "Paper", symbol: "doc", page: paperControls.paperPage),
             .init(title: "Pattern", symbol: "squareshape.split.3x3", page: paperControls.patternPage),
             .init(title: "Scale", symbol: "arrow.up.left.and.arrow.down.right", page: scalePage),
-        ]
-        if sheetRenderer != nil {
-            tabs.append(.init(title: "Background", symbol: "rectangle.on.rectangle", page: backgroundPage(),
-                              showsFooter: false))
-        }
-        let settings = CanvasSettingsViewController(tabs: tabs, footer: paperControls.presetsView)
+        ], footer: paperControls.presetsView)
         paperControls.host = settings
         paperControls.onResize = { [weak settings] in settings?.fitContent() }
         canvasSettings = settings
@@ -924,11 +848,11 @@ final class CanvasViewController: UIViewController {
         updateDryTimeControl()
     }
 
-    /// A stroke began on the page or the background sheet: Undo takes it
+    /// A stroke began on the page or the scratch paper: Undo takes it
     /// back first, and its colour and brush are the most recent (not an
     /// eraser's or the solvent's; the sponge has no colour).
-    private func strokeStarted(onSheet: Bool) {
-        paintLog.append(onSheet)
+    private func strokeStarted(onScratch: Bool) {
+        paintLog.append(onScratch)
         if paintLog.count > 200 { paintLog.removeFirst(paintLog.count - 200) }
         undonePaint.removeAll()
         guard !erasing, brushActive, let brush = preset(of: currentTool) else { return }
@@ -1067,38 +991,34 @@ final class CanvasViewController: UIViewController {
     private static let colorTuck: CGFloat = 8
     private static let colorBadgeRoom: CGFloat = 6
 
-    /// The menu: Export, Clear (which asks first: it can't be undone) and
-    /// Replay (not for a notebook's pages, nor while a drawing opens).
+    /// The menu: Export, Clear (which asks first: it can't be undone; or
+    /// the scratch paper) and Replay (not for a notebook's pages, nor
+    /// while a drawing opens).
     private func menuItems() -> [UIMenuElement] {
-        // With the background: the page on the background sheet, as the
-        // screen shows them (see exportWithBackground).
-        let withBackground = sheetRenderer != nil && exportIncludesBackground
-        var exports: [UIMenuElement] = [
-            UIAction(title: withBackground ? "JPEG" : "JPEG with paper") { [weak self] _ in
+        let exportMenu = UIMenu(title: "Export", image: UIImage(systemName: "square.and.arrow.up"), children: [
+            UIAction(title: "JPEG with paper") { [weak self] _ in
                 guard let self = self else { return }
-                self.export(.jpeg, from: self.menuButton, background: withBackground)
+                self.export(.jpeg, from: self.menuButton)
             },
-            UIAction(title: withBackground ? "PNG" : "PNG, transparent") { [weak self] _ in
+            UIAction(title: "PNG, transparent") { [weak self] _ in
                 guard let self = self else { return }
-                self.export(.png, from: self.menuButton, background: withBackground)
+                self.export(.png, from: self.menuButton)
             },
             UIAction(title: "Photoshop (PSD)") { [weak self] _ in
                 guard let self = self else { return }
-                self.export(.psd, from: self.menuButton, background: withBackground)
+                self.export(.psd, from: self.menuButton)
             },
-        ]
-        if sheetRenderer != nil {
-            let toggle = UIAction(title: "Include Background", image: UIImage(systemName: "rectangle.on.rectangle"),
-                                  state: withBackground ? .on : .off) { [weak self] _ in
-                self?.exportIncludesBackground.toggle()
-            }
-            exports.insert(UIMenu(options: .displayInline, children: [toggle]), at: 0)
-        }
-        let exportMenu = UIMenu(title: "Export", image: UIImage(systemName: "square.and.arrow.up"), children: exports)
+        ])
         let clearDrawing = UIAction(title: "Clear Drawing", image: UIImage(systemName: "trash"),
                                     attributes: .destructive) { [weak self] _ in self?.clearTapped() }
         clearDrawing.subtitle = "This can't be undone."
-        let clear = UIMenu(title: "Clear", image: UIImage(systemName: "trash"), children: [clearDrawing])
+        var clearItems: [UIMenuElement] = [clearDrawing]
+        if scratchRenderer != nil {
+            clearItems.append(UIAction(title: "Clear Scratch Paper", image: UIImage(systemName: "sidebar.left")) {
+                [weak self] _ in self?.clearScratchPaper()
+            })
+        }
+        let clear = UIMenu(title: "Clear", image: UIImage(systemName: "trash"), children: clearItems)
         let replayOff: UIMenuElement.Attributes = replayAllowed ? [] : .disabled
         let replay = UIMenu(title: "Replay", image: UIImage(systemName: "play.circle"), children: [
             UIAction(title: "Resize", image: UIImage(systemName: "arrow.up.left.and.arrow.down.right"),
@@ -1350,7 +1270,7 @@ final class CanvasViewController: UIViewController {
         recentBrushButton.setImage(UIImage(systemName: "clock.arrow.circlepath",
                                            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)),
                                    for: .normal)
-        recentBrushButton.tintColor = UIColor(white: 0.62, alpha: 1)
+        recentBrushButton.tintColor = UIColor(white: scratchRenderer != nil ? 0.4 : 0.62, alpha: 1)
         recentBrushButton.accessibilityLabel = "Recent brushes"
         recentBrushButton.addTarget(self, action: #selector(recentBrushesTapped), for: .touchUpInside)
         recentBrushButton.translatesAutoresizingMaskIntoConstraints = false
@@ -1384,8 +1304,10 @@ final class CanvasViewController: UIViewController {
         sidebar.alignment = .leading
         sidebar.translatesAutoresizingMaskIntoConstraints = false
         // Clipped at the top bar's bottom edge, so what slides up goes out
-        // of sight under it.
+        // of sight under it. Between its controls the Pencil reaches the
+        // scratch paper under it.
         sidebarClip.clipsToBounds = true
+        sidebarClip.passesContainers = true
         sidebarClip.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(sidebarClip)
         sidebarClip.addSubview(sidebar)
@@ -1646,6 +1568,9 @@ final class CanvasViewController: UIViewController {
     private func makeSidebarPanel() -> BarView {
         let p = BarView()
         p.translatesAutoresizingMaskIntoConstraints = false
+        // On the scratch paper: dark icons (the settings trays keep their
+        // own dark look).
+        if scratchRenderer != nil { p.overrideUserInterfaceStyle = .light }
         return p
     }
 
@@ -2602,8 +2527,8 @@ final class CanvasViewController: UIViewController {
                           hardness: currentTool == .pencil ? p.hardness : nil)
         t.keptSeed = currentTool == .sponge ? p.keptSeed : nil
         renderer?.tool = t
-        // The background sheet paints with the same tool.
-        sheetRenderer?.tool = t
+        // The scratch paper paints with the same tool.
+        scratchRenderer?.tool = t
         // The tool's picture follows its size and colour.
         refreshToolArt()
     }
@@ -2801,8 +2726,8 @@ final class CanvasViewController: UIViewController {
         let now = r.document.currentDryTime ?? Renderer.naturalDryTime(paper: currentSurface.texture)
         if abs(s - now) > 0.01 {
             r.setDryTime(s)
-            // The background sheet's paint dries as the page's does.
-            sheetRenderer?.setDryTime(s)
+            // The scratch paper's paint dries as the page's does.
+            scratchRenderer?.setDryTime(s)
         }
         updateDryTimeControl()
     }
@@ -3816,10 +3741,10 @@ final class CanvasViewController: UIViewController {
     /// as Cancel drops it.
     @objc private func undoTapped() {
         guard let r = renderer else { return }
-        // The latest stroke on the background sheet goes first, when it
-        // is later than the page's.
+        // The latest stroke on the scratch paper goes first, when it is
+        // later than the page's.
         if !placing, let last = paintLog.last {
-            if last, let sr = sheetRenderer, sr.latestDocument.canUndo {
+            if last, let sr = scratchRenderer, sr.latestDocument.canUndo {
                 sr.undo()
                 undonePaint.append(paintLog.removeLast())
                 return
@@ -3850,7 +3775,7 @@ final class CanvasViewController: UIViewController {
     @objc private func redoTapped() {
         guard let r = renderer else { return }
         if !placing, let last = undonePaint.last {
-            if last, let sr = sheetRenderer, sr.latestDocument.canRedo {
+            if last, let sr = scratchRenderer, sr.latestDocument.canRedo {
                 sr.redo()
                 paintLog.append(undonePaint.removeLast())
                 return
@@ -3873,10 +3798,10 @@ final class CanvasViewController: UIViewController {
     // The system's own three-finger undo and redo (and its menu) would
     // answer the same touches as the canvas's three-finger tap.
     override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
-    /// Dry: the page, and the background sheet round it.
+    /// Dry: the page, and the scratch paper.
     @objc private func dryTapped() {
         renderer?.dryAll()
-        sheetRenderer?.dryAll()
+        scratchRenderer?.dryAll()
     }
 
     // MARK: - Eyedropper
@@ -3889,10 +3814,10 @@ final class CanvasViewController: UIViewController {
     }
 
     /// Where the eyedropper reads at a point (in the controller's view):
-    /// the page, or off it the background sheet.
+    /// the page, or off it over the scratch paper, the paper.
     private func pickSource(at viewPoint: CGPoint) -> (view: CanvasView, renderer: Renderer)? {
         guard let cv = canvasView, let r = renderer else { return nil }
-        if let sv = sheetView, let sr = sheetRenderer,
+        if let sv = scratchView, let sr = scratchRenderer, sv.frame.contains(viewPoint),
            !r.isInsideFrame(viewPoint: view.convert(viewPoint, to: cv), scale: cv.contentScaleFactor) {
             return (sv, sr)
         }
@@ -3900,8 +3825,8 @@ final class CanvasViewController: UIViewController {
     }
 
     /// A finger held still picks the colour under it (on the page, or off
-    /// it on the background sheet), shown in the loupe, for the current
-    /// tool when it lifts.
+    /// it on the scratch paper), shown in the loupe, for the current tool
+    /// when it lifts.
     private func eyedropper(_ g: UILongPressGestureRecognizer) {
         let p = g.location(in: view)
         switch g.state {
@@ -3954,7 +3879,7 @@ final class CanvasViewController: UIViewController {
         requestMagnify(at: p)
     }
 
-    /// The magnifier's picture of the page (or the background sheet)
+    /// The magnifier's picture of the page (or the scratch paper)
     /// around `viewPoint` (in the controller's view); one read at a time,
     /// the newest waiting.
     private func requestMagnify(at viewPoint: CGPoint) {
@@ -4375,15 +4300,10 @@ final class CanvasViewController: UIViewController {
 
     /// Exports the open drawing: JPEG with the paper (a layered scrap's
     /// every layer shown), a transparent PNG, or a Photoshop file of the
-    /// transparent picture as one layer (a layered scrap's, its layers);
-    /// or with `background`, on the background sheet.
-    private func export(_ format: ExportFormat, from source: UIView, background: Bool = false) {
+    /// transparent picture as one layer (a layered scrap's, its layers).
+    private func export(_ format: ExportFormat, from source: UIView) {
         finishPlacing(apply: true)
         guard let r = renderer else { return }
-        if background, sheetRenderer != nil {
-            exportWithBackground(format, from: source)
-            return
-        }
         if format != .jpeg, let s = library.stack(ofLayer: r.document.id) {
             exportLayered(s.id, format: format, from: source)
             return
@@ -4411,107 +4331,6 @@ final class CanvasViewController: UIViewController {
                 }
             }
         }
-    }
-
-    /// The longest side of an export with the background: JPEG and PNG,
-    /// and a Photoshop file (which holds each layer at full size, and the
-    /// merged picture, at once).
-    private static let backgroundExportSide: CGFloat = 6144
-    private static let backgroundPSDSide: CGFloat = 4096
-
-    /// Exports the page lying as it rests between the bars (fitted, not
-    /// slid, zoomed or turned), with its paper (a layered scrap's every
-    /// layer shown), on the background sheet as it lies round it on the
-    /// screen: the whole screen's worth, at the page's resolution. A
-    /// Photoshop file has the two as layers, the page over "Background".
-    private func exportWithBackground(_ format: ExportFormat, from source: UIView) {
-        guard let r = renderer, let cv = canvasView, let sr = sheetRenderer, let sv = sheetView else { return }
-        let name = r.document.name
-        let pageFrame = r.restingPageFrame(scale: cv.contentScaleFactor)
-        let viewSize = cv.bounds.size
-        // The sheet's square canvas, centred on the view (see
-        // layoutBackgroundSheet), in the canvas view's points.
-        let side = CGFloat(sr.latestDocument.size.x) / sv.contentScaleFactor
-        let sheetFrame = sv.convert(CGRect(x: (sv.bounds.width - side) / 2, y: (sv.bounds.height - side) / 2,
-                                           width: side, height: side), to: cv)
-        let corner = currentNotebook != nil ? Self.pageCornerRadius : 0
-        guard pageFrame.width > 0, pageFrame.height > 0, viewSize.width > 0, viewSize.height > 0 else {
-            showExportFailure()
-            return
-        }
-        menuButton.isEnabled = false
-        let done: (Data?) -> Void = { [weak self, weak source] data in
-            guard let self = self else { return }
-            self.menuButton.isEnabled = true
-            guard let data = data else { self.showExportFailure(); return }
-            self.share(data, format: format, from: source ?? self.view)
-        }
-        r.shownPicture { page in
-            sr.shownPicture { sheet in
-                guard let page = page, let sheet = sheet else { done(nil); return }
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let data = Self.backgroundExport(page: page, pageFrame: pageFrame, corner: corner, sheet: sheet,
-                                                     sheetFrame: sheetFrame, viewSize: viewSize, format: format,
-                                                     name: name)
-                    DispatchQueue.main.async { done(data) }
-                }
-            }
-        }
-    }
-
-    /// The page and the sheet laid out as on the screen (frames in view
-    /// points, `viewSize` the whole), encoded in `format`.
-    private static func backgroundExport(page: CGImage, pageFrame: CGRect, corner: CGFloat, sheet: CGImage,
-                                         sheetFrame: CGRect, viewSize: CGSize, format: ExportFormat,
-                                         name: String) -> Data? {
-        let longest = format == .psd ? backgroundPSDSide : backgroundExportSide
-        let k = min(CGFloat(page.width) / pageFrame.width, longest / max(viewSize.width, viewSize.height))
-        let w = max(1, Int((viewSize.width * k).rounded())), h = max(1, Int((viewSize.height * k).rounded()))
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-        // CoreGraphics counts up from the bottom.
-        func rect(_ f: CGRect) -> CGRect {
-            CGRect(x: f.minX * k, y: CGFloat(h) - f.maxY * k, width: f.width * k, height: f.height * k)
-        }
-        func drawPage(_ ctx: CGContext) {
-            ctx.saveGState()
-            let r = rect(pageFrame)
-            if corner > 0 {
-                ctx.addPath(CGPath(roundedRect: r, cornerWidth: corner * k, cornerHeight: corner * k, transform: nil))
-                ctx.clip()
-            }
-            ctx.draw(page, in: r)
-            ctx.restoreGState()
-        }
-        func context() -> CGContext? {
-            let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
-                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            ctx?.interpolationQuality = .high
-            return ctx
-        }
-        if format == .psd {
-            guard let under = context(), let over = context() else { return nil }
-            under.draw(sheet, in: rect(sheetFrame))
-            drawPage(over)
-            guard let background = under.makeImage(), let pageLayer = over.makeImage() else { return nil }
-            let rows = [
-                PSDFile.OutRow(name: name.isEmpty ? "Page" : name, hidden: false, opacity: 1, expanded: true,
-                               picture: pageLayer, rows: nil),
-                PSDFile.OutRow(name: "Background", hidden: false, opacity: 1, expanded: true, picture: background,
-                               rows: nil),
-            ]
-            let composite = LayerPictures.flatten([(background, 1), (pageLayer, 1)], width: w, height: h)
-            return PSDFile.write(width: w, height: h, rows: rows, composite: composite)
-        }
-        guard let ctx = context() else { return nil }
-        ctx.draw(sheet, in: rect(sheetFrame))
-        drawPage(ctx)
-        guard let flat = ctx.makeImage() else { return nil }
-        if format == .png { return LayerPictures.png(flat) }
-        let out = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(out as CFMutableData, UTType.jpeg.identifier as CFString, 1,
-                                                          nil) else { return nil }
-        CGImageDestinationAddImage(dest, flat, [kCGImageDestinationLossyCompressionQuality as String: 0.92] as CFDictionary)
-        return CGImageDestinationFinalize(dest) ? out as Data : nil
     }
 
     /// A Photoshop file of a transparent PNG: one layer, and the same
@@ -4752,25 +4571,6 @@ final class EyedropperMagnifier: UIView {
 
     func show(_ image: CGImage) { picture.image = UIImage(cgImage: image) }
     func clear() { picture.image = nil }
-}
-
-// MARK: - Background sheet
-
-/// The background sheet's colour (the Background tab), kept between
-/// launches.
-enum BackgroundSheet {
-    /// A light grey: ink, which darkens what is under it, shows on it.
-    static let standard = SIMD3<Float>(0.8, 0.8, 0.78)
-    private static let key = "BackgroundColor"
-
-    /// sRGB 0...1.
-    static var color: SIMD3<Float> {
-        get {
-            guard let v = UserDefaults.standard.array(forKey: key) as? [Double], v.count == 3 else { return standard }
-            return SIMD3<Float>(Float(v[0]), Float(v[1]), Float(v[2]))
-        }
-        set { UserDefaults.standard.set([Double(newValue.x), Double(newValue.y), Double(newValue.z)], forKey: key) }
-    }
 }
 
 // MARK: - Canvas settings: the paper
@@ -5390,8 +5190,6 @@ private final class CanvasSettingsViewController: UIViewController {
         let title: String
         let symbol: String
         let page: UIView
-        /// The footer (the paper presets) shows under this tab.
-        var showsFooter = true
     }
 
     private let tabs: [Tab]
@@ -5482,7 +5280,6 @@ private final class CanvasSettingsViewController: UIViewController {
             tab.page.isHidden = k != i
             if k < pageBottoms.count { pageBottoms[k].isActive = k == i }
         }
-        footer?.isHidden = !(tabs.indices.contains(i) && tabs[i].showsFooter)
         for (k, b) in tabButtons.enumerated() {
             let lit = k == i
             b.configuration?.baseForegroundColor = lit ? .white : .tintColor
@@ -5546,9 +5343,25 @@ final class LayoutReportingView: UIView {
 }
 
 final class PassThroughView: UIView {
+    /// Touches on a subview that answers none (a stack or a clear holder,
+    /// with no control or gesture in it or round it) go through as well:
+    /// the sidebar, over the scratch paper.
+    var passesContainers = false
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let hit = super.hitTest(point, with: event)
-        return hit === self ? nil : hit
+        guard let hit = super.hitTest(point, with: event), hit !== self else { return nil }
+        return passesContainers && !answersTouches(hit) ? nil : hit
+    }
+
+    private func answersTouches(_ v: UIView) -> Bool {
+        // A filled box (a tray) keeps what lands on it.
+        if let c = v.backgroundColor, c.cgColor.alpha > 0.01 { return true }
+        var u: UIView? = v
+        while let w = u, w !== self {
+            if w is UIControl || !(w.gestureRecognizers ?? []).isEmpty { return true }
+            u = w.superview
+        }
+        return false
     }
 }
 
