@@ -166,18 +166,31 @@ final class CanvasViewController: UIViewController {
     // Under the colour: the colours used last, newest on the left, as
     // many as fit across it, and at its right end the palette button; a
     // palette chosen there lies in a tray joined to the button, over the
-    // history. Cut where the page lies over them. And the brushes used
+    // history's right end (hold a history colour and drag it there to add
+    // it). Cut where the page lies over them. And the brushes used
     // last, in a list from the clock beside the presets' +.
     private var recentColors: [[Float]] = []
     private let colorHolder = PassThroughView()
     private let chipMask = CAShapeLayer()
+    /// Over `colorHolder`, the same size: the palette button and its tray.
+    /// Cut by the page like the history while no palette is out; a
+    /// palette's tray lies whole over the page's edge.
+    private let paletteHolder = PassThroughView()
+    private let paletteMask = CAShapeLayer()
     private let historyRow = LayoutReportingView()
     /// How many chips fit across the history's row.
     private var historyFits = 0
     private let paletteButton = UIButton(type: .system)
     private let paletteTray = UIView()
     private let paletteStack = UIStackView()
+    /// In the tray, between the palette's colours and the palette button:
+    /// puts the palette away.
+    private let paletteCloseButton = UIButton(type: .system)
     private var activePalette: ColorGroup?
+    /// A history colour being dragged to the palette: its chip, lifted
+    /// over everything, and its colour.
+    private var draggedChip: UIView?
+    private var draggedColor: [Float]?
     private var recentBrushes: [ToolPreset] = []
     private let recentBrushButton = UIButton(type: .system)
     // Presets: saved tools, below the tools.
@@ -735,6 +748,11 @@ final class CanvasViewController: UIViewController {
     /// wherever it lies (letterboxed lower, or turned).
     private func updateChipMask() {
         maskOffPage(colorHolder, chipMask)
+        if paletteTray.isHidden {
+            maskOffPage(paletteHolder, paletteMask)
+        } else {
+            paletteHolder.layer.mask = nil
+        }
     }
 
     private func maskOffPage(_ holder: UIView, _ mask: CAShapeLayer) {
@@ -1049,8 +1067,10 @@ final class CanvasViewController: UIViewController {
     /// many as fit across the colour's width, tucked a little under the
     /// page's top edge (the row is cut off where the page starts). At its
     /// right end the palette button, whose list (PalettePickerViewController)
-    /// can lay a palette in a tray joined to the button, over the history.
-    /// Tap a colour in either to use it.
+    /// can lay a palette in a tray joined to the button, over the history's
+    /// right end, with an × to put it away. Tap a colour in either to use
+    /// it; hold a history colour and drag it onto the tray (or the palette
+    /// button) to add it to the palette.
     private func buildColorHistory(under colorRow: UIView) {
         var paletteConfig = UIButton.Configuration.filled()
         paletteConfig.image = UIImage(systemName: "swatchpalette",
@@ -1070,37 +1090,65 @@ final class CanvasViewController: UIViewController {
         // The tray: the button's own fill, run out to the left round the
         // palette's chips, so the two read as one piece.
         paletteTray.backgroundColor = BarView.fill
-        paletteTray.layer.cornerRadius = Self.colorChip / 2 + 4
+        paletteTray.layer.cornerRadius = Self.colorChip / 2 + Self.trayMargin
         paletteTray.layer.cornerCurve = .continuous
         paletteTray.isHidden = true
+        // It lies over the page's edge (see paletteHolder).
+        paletteTray.layer.shadowColor = UIColor.black.cgColor
+        paletteTray.layer.shadowOpacity = 0.3
+        paletteTray.layer.shadowRadius = 3
+        paletteTray.layer.shadowOffset = CGSize(width: 0, height: 1)
+        // Rimmed while a dragged colour is over it.
+        paletteTray.layer.borderColor = UIColor.tintColor.cgColor
+        var closeConfig = UIButton.Configuration.plain()
+        closeConfig.image = UIImage(systemName: "xmark",
+                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .bold))
+        closeConfig.baseForegroundColor = UIColor(white: 1, alpha: 0.75)
+        closeConfig.contentInsets = .zero
+        paletteCloseButton.configuration = closeConfig
+        paletteCloseButton.accessibilityLabel = "Close palette"
+        paletteCloseButton.accessibilityHint = "Puts the palette away."
+        paletteCloseButton.addAction(UIAction { [weak self] _ in self?.showPalette(nil) }, for: .touchUpInside)
+        paletteCloseButton.translatesAutoresizingMaskIntoConstraints = false
+        paletteCloseButton.widthAnchor.constraint(equalToConstant: Self.colorChip - 6).isActive = true
+        paletteCloseButton.heightAnchor.constraint(equalToConstant: Self.colorChip).isActive = true
         let holder = colorHolder
-        for v in [holder, historyRow, paletteTray, paletteStack, paletteButton] as [UIView] {
+        let paletteHolder = paletteHolder
+        for v in [holder, paletteHolder, historyRow, paletteTray, paletteStack, paletteButton] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
         }
         paletteTray.addSubview(paletteStack)
         holder.addSubview(historyRow)
-        holder.addSubview(paletteTray)
-        holder.addSubview(paletteButton)
+        paletteHolder.addSubview(paletteTray)
+        paletteHolder.addSubview(paletteButton)
         view.addSubview(holder)
+        view.addSubview(paletteHolder)
         NSLayoutConstraint.activate([
             holder.topAnchor.constraint(equalTo: colorRow.bottomAnchor, constant: 2),
             holder.heightAnchor.constraint(equalToConstant: Self.colorBadgeRoom + Self.colorChip),
             holder.leadingAnchor.constraint(equalTo: colorRow.leadingAnchor, constant: 10),
             holder.trailingAnchor.constraint(equalTo: colorRow.trailingAnchor, constant: -10),
+            paletteHolder.topAnchor.constraint(equalTo: holder.topAnchor),
+            paletteHolder.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+            paletteHolder.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+            paletteHolder.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
             // In from the holder's edge by the tray's margin: the page's
-            // mask cuts whatever lies outside the holder.
-            paletteButton.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -4),
+            // mask cuts whatever lies outside the holder while no palette
+            // is out.
+            paletteButton.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -Self.trayMargin),
             paletteButton.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
             paletteButton.widthAnchor.constraint(equalToConstant: Self.colorChip),
             paletteButton.heightAnchor.constraint(equalToConstant: Self.colorChip),
             historyRow.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 4),
             historyRow.trailingAnchor.constraint(equalTo: paletteButton.leadingAnchor, constant: -Self.colorGap),
-            historyRow.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+            historyRow.bottomAnchor.constraint(equalTo: paletteButton.bottomAnchor),
             historyRow.heightAnchor.constraint(equalToConstant: Self.colorChip),
-            paletteTray.trailingAnchor.constraint(equalTo: paletteButton.trailingAnchor, constant: 4),
-            paletteTray.topAnchor.constraint(equalTo: paletteButton.topAnchor, constant: -4),
-            paletteTray.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
-            paletteStack.leadingAnchor.constraint(equalTo: paletteTray.leadingAnchor, constant: 4),
+            // The same margin all round the chips and the button (the
+            // tray reaches past the holder, over the page's edge).
+            paletteTray.trailingAnchor.constraint(equalTo: paletteButton.trailingAnchor, constant: Self.trayMargin),
+            paletteTray.topAnchor.constraint(equalTo: paletteButton.topAnchor, constant: -Self.trayMargin),
+            paletteTray.bottomAnchor.constraint(equalTo: paletteButton.bottomAnchor, constant: Self.trayMargin),
+            paletteStack.leadingAnchor.constraint(equalTo: paletteTray.leadingAnchor, constant: Self.trayMargin),
             paletteStack.trailingAnchor.constraint(equalTo: paletteButton.leadingAnchor, constant: -Self.colorGap),
             paletteStack.centerYAnchor.constraint(equalTo: paletteButton.centerYAnchor),
         ])
@@ -1117,6 +1165,8 @@ final class CanvasViewController: UIViewController {
     private static let colorGap: CGFloat = 8
     private static let colorTuck: CGFloat = 8
     private static let colorBadgeRoom: CGFloat = 6
+    /// The palette tray's margin round its chips and the palette button.
+    private static let trayMargin: CGFloat = 4
 
     /// The menu: Export, Clear (which asks first: it can't be undone; or
     /// the scratch paper) and Replay (not for a notebook's pages, nor
@@ -2137,7 +2187,6 @@ final class CanvasViewController: UIViewController {
         let picker = PalettePickerViewController(yours: Palettes.yours(), active: activePalette)
         picker.onPickColor = { [weak self] rgb in self?.applyColorPreset(rgb) }
         picker.onUse = { [weak self] group in self?.showPalette(group) }
-        picker.onPutAway = { [weak self] in self?.showPalette(nil) }
         picker.onDeleteYours = { i in
             var groups = ColorGroups.load()
             guard i < groups.count else { return }
@@ -2180,13 +2229,30 @@ final class CanvasViewController: UIViewController {
         return b
     }
 
-    /// A chip per colour used, newest on the left, as many as fit; or,
-    /// while a palette is chosen, its colours in the tray instead.
+    /// A chip per colour used, newest on the left, as many as fit; and,
+    /// while a palette is chosen, its colours in the tray over the
+    /// history's right end, then the × that puts it away.
     private func rebuildColorHistory() {
         for v in historyRow.subviews { v.removeFromSuperview() }
         for v in paletteStack.arrangedSubviews { v.removeFromSuperview() }
+        for (i, rgb) in recentColors.prefix(historyFits).enumerated() {
+            let b = colorChip(rgb)
+            b.accessibilityLabel = i == 0 ? "Last colour used" : "Recent colour \(i + 1)"
+            b.frame = CGRect(x: CGFloat(i) * (Self.colorChip + Self.colorGap), y: 0,
+                             width: Self.colorChip, height: Self.colorChip)
+            // Hold and drag it onto the palette to add it there.
+            let hold = UILongPressGestureRecognizer(target: self, action: #selector(historyChipHeld(_:)))
+            hold.minimumPressDuration = 0.3
+            b.addGestureRecognizer(hold)
+            b.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Add to Palette") { [weak self] _ in
+                self?.addToPalette(rgb)
+                return true
+            }]
+            historyRow.addSubview(b)
+        }
         if let palette = activePalette {
-            for (i, rgb) in palette.colors.prefix(max(historyFits, 1)).enumerated() {
+            // As many as fit with the × (a long palette shows its first).
+            for (i, rgb) in palette.colors.prefix(max(historyFits - 1, 1)).enumerated() {
                 let b = colorChip(rgb)
                 b.accessibilityLabel = "\(palette.name), colour \(i + 1)"
                 b.translatesAutoresizingMaskIntoConstraints = false
@@ -2194,19 +2260,111 @@ final class CanvasViewController: UIViewController {
                 b.heightAnchor.constraint(equalToConstant: Self.colorChip).isActive = true
                 paletteStack.addArrangedSubview(b)
             }
+            paletteStack.addArrangedSubview(paletteCloseButton)
             paletteButton.accessibilityValue = palette.name
         } else {
-            for (i, rgb) in recentColors.prefix(historyFits).enumerated() {
-                let b = colorChip(rgb)
-                b.accessibilityLabel = i == 0 ? "Last colour used" : "Recent colour \(i + 1)"
-                b.frame = CGRect(x: CGFloat(i) * (Self.colorChip + Self.colorGap), y: 0,
-                                 width: Self.colorChip, height: Self.colorChip)
-                historyRow.addSubview(b)
-            }
             paletteButton.accessibilityValue = nil
         }
-        historyRow.isHidden = activePalette != nil
         paletteTray.isHidden = activePalette == nil
+        updateChipMask()
+    }
+
+    /// A history colour held and dragged: lifted from the row, it follows
+    /// the finger; let go over the palette's tray (or the palette button)
+    /// it joins the palette, anywhere else it goes back.
+    @objc private func historyChipHeld(_ g: UILongPressGestureRecognizer) {
+        let p = g.location(in: view)
+        switch g.state {
+        case .began:
+            guard let chip = g.view, let i = historyRow.subviews.firstIndex(of: chip), i < recentColors.count else {
+                return
+            }
+            draggedChip?.removeFromSuperview()
+            let lifted = UIView(frame: chip.convert(chip.bounds, to: view))
+            lifted.backgroundColor = chip.backgroundColor
+            lifted.layer.cornerRadius = Self.colorChip / 2
+            lifted.layer.borderWidth = 1
+            lifted.layer.borderColor = UIColor(white: 1, alpha: 0.6).cgColor
+            lifted.layer.shadowColor = UIColor.black.cgColor
+            lifted.layer.shadowOpacity = 0.35
+            lifted.layer.shadowRadius = 4
+            lifted.layer.shadowOffset = CGSize(width: 0, height: 2)
+            lifted.isUserInteractionEnabled = false
+            view.addSubview(lifted)
+            draggedChip = lifted
+            draggedColor = recentColors[i]
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            UIView.animate(withDuration: 0.15) {
+                lifted.center = p
+                lifted.transform = CGAffineTransform(scaleX: 1.3, y: 1.3)
+            }
+            markPaletteDrop(over: p)
+        case .changed:
+            draggedChip?.center = p
+            markPaletteDrop(over: p)
+        case .ended:
+            let rgb = draggedColor
+            let onPalette = overPalette(p)
+            markPaletteDrop(over: nil)
+            if onPalette, let rgb {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                addToPalette(rgb)
+                dropDraggedChip(to: paletteStack.arrangedSubviews.dropLast().last ?? paletteButton)
+            } else {
+                dropDraggedChip(to: g.view)
+            }
+        default:
+            markPaletteDrop(over: nil)
+            dropDraggedChip(to: g.view)
+        }
+    }
+
+    /// Whether a point (in the controller's view) is over the palette's
+    /// tray, or the palette button.
+    private func overPalette(_ p: CGPoint) -> Bool {
+        let targets: [UIView] = paletteTray.isHidden ? [paletteButton] : [paletteTray, paletteButton]
+        return targets.contains { $0.convert($0.bounds.insetBy(dx: -8, dy: -12), to: view).contains(p) }
+    }
+
+    /// The tray rimmed (or the palette button, with no palette out) while
+    /// a dragged colour is over it; nil takes the rim away.
+    private func markPaletteDrop(over p: CGPoint?) {
+        let on = p.map { overPalette($0) } ?? false
+        let rim: CGFloat = on ? 2 : 0
+        if paletteTray.isHidden {
+            paletteButton.layer.cornerRadius = Self.colorChip / 2
+            paletteButton.layer.borderColor = UIColor.tintColor.cgColor
+            paletteButton.layer.borderWidth = rim
+        } else {
+            paletteTray.layer.borderWidth = rim
+            paletteButton.layer.borderWidth = 0
+        }
+    }
+
+    /// The lifted chip shrinks into `target` (where it joined, or the chip
+    /// it came from) and goes.
+    private func dropDraggedChip(to target: UIView?) {
+        guard let lifted = draggedChip else { return }
+        draggedChip = nil
+        draggedColor = nil
+        view.layoutIfNeeded()
+        let end = target.map { $0.convert(CGPoint(x: $0.bounds.midX, y: $0.bounds.midY), to: view) } ?? lifted.center
+        UIView.animate(withDuration: 0.2, animations: {
+            lifted.center = end
+            lifted.transform = .identity
+            lifted.alpha = 0
+        }, completion: { _ in lifted.removeFromSuperview() })
+    }
+
+    /// A colour added at the end of the palette in the tray (with none
+    /// out, a new palette is started with it); one it already has is not
+    /// added again. The changed palette stays in the tray across launches;
+    /// Save Palette, in the palettes' list, keeps it among yours.
+    private func addToPalette(_ rgb: [Float]) {
+        var group = activePalette ?? ColorGroup(name: Palettes.newName(), colors: [])
+        guard !group.colors.contains(where: { Palettes.same([$0], [rgb]) }) else { return }
+        group.colors.append(rgb)
+        showPalette(group)
     }
 
     private func applyColorPreset(_ rgb: [Float]) {
