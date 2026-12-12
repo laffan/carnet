@@ -508,6 +508,10 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// What shows past the canvas's edge, premultiplied: the gutter's grey,
     /// or clear where the scratch paper lies under this canvas. Main thread.
     var gutterColor = SIMD4<Float>(0.17, 0.17, 0.18, 1) { didSet { if gutterColor != oldValue { needsPresent = true } } }
+    /// What the eyedropper's magnifier shows past the canvas's edge (sRGB
+    /// 0...1): the gutter's grey, or the colour round the page that shows
+    /// through a clear gutter. Main thread.
+    var magnifierGutter = SIMD3<Float>(0.17, 0.17, 0.18)
     /// A layered scrap (opened from a PSD): the layers under and over the
     /// open one, flattened (sRGB, premultiplied, canvas sized), which the
     /// canvas is shown between (see SPLAT_COMPOSITE_LAYERS). Nil for any
@@ -887,7 +891,8 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     /// The eyedropper's magnifier: the canvas as shown around view point
     /// `p`, `zoom` times larger, as a picture `diameter` view points across
-    /// (canvas pixels, at most 160 of them across; grey past the canvas).
+    /// (canvas pixels, at most 160 of them across; `magnifierGutter` past the
+    /// canvas).
     func magnified(atViewPoint p: CGPoint, scale: CGFloat, diameter: CGFloat, zoom: CGFloat,
                    completion: @escaping (CGImage?) -> Void) {
         let c = canvasPoint(fromViewPoint: p, scale: scale)
@@ -922,11 +927,13 @@ final class Renderer: NSObject, MTKViewDelegate {
             blit.endEncoding()
             pixels = buffer
         }
+        let past = (magnifierGutter.clamped(lowerBound: .zero, upperBound: .one) * 255).rounded(.toNearestOrAwayFromZero)
+        let edge = (UInt8(past.x), UInt8(past.y), UInt8(past.z))
         cb.addCompletedHandler { _ in
-            // The gutter's grey past the canvas; the canvas opaque.
+            // The gutter's colour past the canvas; the canvas opaque.
             var out = [UInt8](repeating: 0, count: side * side * 4)
             for i in stride(from: 0, to: out.count, by: 4) {
-                out[i] = 43; out[i + 1] = 43; out[i + 2] = 46; out[i + 3] = 255
+                out[i] = edge.0; out[i + 1] = edge.1; out[i + 2] = edge.2; out[i + 3] = 255
             }
             if let px = pixels?.contents().assumingMemoryBound(to: UInt8.self) {
                 for j in 0..<h {

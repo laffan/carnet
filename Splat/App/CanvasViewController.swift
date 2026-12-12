@@ -62,6 +62,8 @@ final class CanvasViewController: UIViewController {
     /// Undo took back, for Redo.
     private var paintLog: [Bool] = []
     private var undonePaint: [Bool] = []
+    /// The Background tab's colour.
+    private let backgroundWell = UIColorWell()
 
     private static let toolNames: [ToolKind: String] = [.ink: "Ink brush", .pencil: "Pencil", .oil: "Oil",
                                                         .sponge: "Sponge"]
@@ -332,7 +334,6 @@ final class CanvasViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // The gutter's grey (Renderer.gutterColor), showing round the page.
         view.backgroundColor = UIColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 1)
 
         guard let device = MTLCreateSystemDefaultDevice(), let r = Renderer(device: device) else {
@@ -345,19 +346,18 @@ final class CanvasViewController: UIViewController {
         cv.renderer = r
         cv.delegate = r
         cv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        if let scratch = scratchView {
-            // Clear round the page, where the scratch paper shows through
-            // (the view's own grey elsewhere); the Pencil off the page,
-            // over the paper, paints on it.
-            cv.isOpaque = false
-            cv.layer.isOpaque = false
-            cv.backgroundColor = .clear
-            cv.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-            r.gutterColor = SIMD4<Float>(0, 0, 0, 0)
-            cv.offPage = scratch
-        }
+        // Clear round the page, where the view's colour (the Background
+        // tab's) and the scratch paper show through; the Pencil off the
+        // page, over the paper, paints on it.
+        cv.isOpaque = false
+        cv.layer.isOpaque = false
+        cv.backgroundColor = .clear
+        cv.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        r.gutterColor = SIMD4<Float>(0, 0, 0, 0)
+        cv.offPage = scratchView
         view.addSubview(cv)
         canvasView = cv
+        showBackground(CanvasBackground.color)
         // A double tap on the Pencil's barrel turns the tool around.
         let pencilTap = UIPencilInteraction()
         pencilTap.delegate = self
@@ -581,6 +581,83 @@ final class CanvasViewController: UIViewController {
         undonePaint.removeAll { $0 }
     }
 
+    // MARK: - Background
+
+    /// The colour round the page (sRGB 0...1): the view's own, which shows
+    /// through the page's clear gutter, and the magnifier's past the
+    /// page's edge (and the scratch paper's, were its canvas ever short).
+    private func showBackground(_ rgb: SIMD3<Float>) {
+        view.backgroundColor = UIColor(red: CGFloat(rgb.x), green: CGFloat(rgb.y), blue: CGFloat(rgb.z), alpha: 1)
+        renderer?.magnifierGutter = rgb
+        scratchRenderer?.gutterColor = SIMD4<Float>(rgb.x, rgb.y, rgb.z, 1)
+        scratchRenderer?.magnifierGutter = rgb
+        scratchView?.clearColor = MTLClearColor(red: Double(rgb.x), green: Double(rgb.y), blue: Double(rgb.z), alpha: 1)
+    }
+
+    /// The Background tab's colour chosen.
+    @objc private func backgroundColorChanged() {
+        guard let c = backgroundWell.selectedColor else { return }
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        c.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let rgb = SIMD3<Float>(Float(r), Float(g), Float(b)).clamped(lowerBound: .zero, upperBound: .one)
+        CanvasBackground.color = rgb
+        showBackground(rgb)
+    }
+
+    /// The Background tab: the colour round the page.
+    private func backgroundPage() -> UIView {
+        let c = CanvasBackground.color
+        backgroundWell.supportsAlpha = false
+        backgroundWell.title = "Background"
+        backgroundWell.selectedColor = UIColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1)
+        backgroundWell.addTarget(self, action: #selector(backgroundColorChanged), for: .valueChanged)
+        backgroundWell.widthAnchor.constraint(equalToConstant: 36).isActive = true
+        backgroundWell.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        let label = UILabel()
+        label.text = "Colour"
+        label.font = .systemFont(ofSize: 15, weight: .medium)
+        // A few to start from.
+        let presets: [(name: String, rgb: SIMD3<Float>)] = [
+            ("Light grey", CanvasBackground.standard), ("White", SIMD3(1, 1, 1)), ("Cream", SIMD3(0.96, 0.93, 0.86)),
+            ("Grey", SIMD3(0.62, 0.62, 0.6)), ("Dark grey", SIMD3(0.17, 0.17, 0.18)),
+        ]
+        let swatches = presets.map { preset -> UIButton in
+            let rgb = preset.rgb
+            var config = UIButton.Configuration.plain()
+            config.background.backgroundColor = UIColor(red: CGFloat(rgb.x), green: CGFloat(rgb.y),
+                                                        blue: CGFloat(rgb.z), alpha: 1)
+            config.background.cornerRadius = 14
+            config.background.strokeColor = UIColor(white: 1, alpha: 0.35)
+            config.background.strokeWidth = 1
+            let b = UIButton(configuration: config)
+            b.widthAnchor.constraint(equalToConstant: 28).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 28).isActive = true
+            b.accessibilityLabel = preset.name
+            b.addAction(UIAction { [weak self] _ in
+                guard let self = self else { return }
+                self.backgroundWell.selectedColor = UIColor(red: CGFloat(rgb.x), green: CGFloat(rgb.y),
+                                                            blue: CGFloat(rgb.z), alpha: 1)
+                self.backgroundColorChanged()
+            }, for: .touchUpInside)
+            return b
+        }
+        let colorRow = UIStackView(arrangedSubviews: [label, backgroundWell] + swatches + [UIView()])
+        colorRow.spacing = 10
+        colorRow.alignment = .center
+        colorRow.setCustomSpacing(16, after: backgroundWell)
+
+        let note = UILabel()
+        note.text = "The colour round the page, in every drawing."
+        note.font = .systemFont(ofSize: 13)
+        note.textColor = .secondaryLabel
+        note.numberOfLines = 0
+
+        let page = UIStackView(arrangedSubviews: [colorRow, note])
+        page.axis = .vertical
+        page.spacing = 12
+        return page
+    }
+
     /// Fits the canvas below the top bar's buttons and right of the
     /// sidebar's icons, as far from them as they are from the screen's
     /// top and left edges, and a margin from the bottom and right edges,
@@ -652,7 +729,7 @@ final class CanvasViewController: UIViewController {
         // Canvas settings: a dropdown (popover) with a tab per kind of
         // setting: the paper (its tint, texture and appearance), its
         // pattern, then the canvas's scale, with the paper presets under
-        // them.
+        // them; and the colour round the page.
         paperControls.onChange = { [weak self] s in self?.surfaceChanged(s) }
         // New canvas at a multiple of the screen's resolution.
         scaleControl.selectedSegmentIndex = 0
@@ -666,6 +743,7 @@ final class CanvasViewController: UIViewController {
             .init(title: "Paper", symbol: "doc", page: paperControls.paperPage),
             .init(title: "Pattern", symbol: "squareshape.split.3x3", page: paperControls.patternPage),
             .init(title: "Scale", symbol: "arrow.up.left.and.arrow.down.right", page: scalePage),
+            .init(title: "Background", symbol: "rectangle.on.rectangle", page: backgroundPage(), showsFooter: false),
         ], footer: paperControls.presetsView)
         paperControls.host = settings
         paperControls.onResize = { [weak settings] in settings?.fitContent() }
@@ -4573,6 +4651,22 @@ final class EyedropperMagnifier: UIView {
     func clear() { picture.image = nil }
 }
 
+/// The colour round the page (the Background tab), kept between launches.
+enum CanvasBackground {
+    /// A light grey.
+    static let standard = SIMD3<Float>(0.8, 0.8, 0.78)
+    private static let key = "BackgroundColor"
+
+    /// sRGB 0...1.
+    static var color: SIMD3<Float> {
+        get {
+            guard let v = UserDefaults.standard.array(forKey: key) as? [Double], v.count == 3 else { return standard }
+            return SIMD3<Float>(Float(v[0]), Float(v[1]), Float(v[2]))
+        }
+        set { UserDefaults.standard.set([Double(newValue.x), Double(newValue.y), Double(newValue.z)], forKey: key) }
+    }
+}
+
 // MARK: - Canvas settings: the paper
 
 /// A paper kept from the canvas settings, for any drawing (PaperPresets.json).
@@ -5190,6 +5284,8 @@ private final class CanvasSettingsViewController: UIViewController {
         let title: String
         let symbol: String
         let page: UIView
+        /// The footer (the paper presets) shows under this tab.
+        var showsFooter = true
     }
 
     private let tabs: [Tab]
@@ -5219,9 +5315,14 @@ private final class CanvasSettingsViewController: UIViewController {
         var title = AttributedString(tab.title)
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         c.attributedTitle = title
+        // One line: a configuration's title wraps unless told not to.
+        c.titleLineBreakMode = .byTruncatingTail
         c.cornerStyle = .capsule
-        c.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 16)
+        c.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 14)
         let b = UIButton(configuration: c)
+        // As wide as its title: the row's spacer gives way, not the tab.
+        b.setContentCompressionResistancePriority(.required, for: .horizontal)
+        b.setContentHuggingPriority(.required, for: .horizontal)
         b.addAction(UIAction { [weak self] _ in self?.select(index) }, for: .touchUpInside)
         return b
     }
@@ -5230,7 +5331,10 @@ private final class CanvasSettingsViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = BarView.fill
         tabButtons = tabs.enumerated().map { tabButton($0.element, index: $0.offset) }
-        let tabRow = UIStackView(arrangedSubviews: tabButtons + [UIView()])
+        let spacer = UIView()
+        spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let tabRow = UIStackView(arrangedSubviews: tabButtons + [spacer])
         tabRow.spacing = 6
         tabRow.alignment = .center
         // Under the tabs, a rule: the tabs above it, the chosen tab's
@@ -5280,6 +5384,7 @@ private final class CanvasSettingsViewController: UIViewController {
             tab.page.isHidden = k != i
             if k < pageBottoms.count { pageBottoms[k].isActive = k == i }
         }
+        footer?.isHidden = !(tabs.indices.contains(i) && tabs[i].showsFooter)
         for (k, b) in tabButtons.enumerated() {
             let lit = k == i
             b.configuration?.baseForegroundColor = lit ? .white : .tintColor
