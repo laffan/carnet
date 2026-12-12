@@ -12,9 +12,9 @@
 // up or down to change it; the ink brush's include the dry time and Dry),
 // and below them the saved presets (+ saves the current tool). Hold a
 // preset to put the presets in order or delete it.
-// Under the sidebar lies a strip of scratch paper the height of the
-// screen, a canvas of its own: the Pencil tries colours on it wherever the
-// sidebar has no control (see buildScratchPaper).
+// Under the sidebar's buttons hangs a torn sheet of scratch paper, a
+// canvas of its own: the Pencil tries colours on it, and a finger slides
+// the sidebar with it (see buildScratchPaper).
 // Two fingers slide the page on the screen (zoomed in, they move the
 // view over it), or twist to turn the page (as a notebook turned on a
 // desk); a two-finger tap undoes. Zoom, under Move, shows the page at 2x.
@@ -54,9 +54,13 @@ final class CanvasViewController: UIViewController {
 
     private var renderer: Renderer?
     private var canvasView: CanvasView?
-    /// The scratch paper under the sidebar (see buildScratchPaper).
+    /// The scratch paper in the sidebar (see buildScratchPaper).
     private var scratchRenderer: Renderer?
     private var scratchView: CanvasView?
+    /// One finger on the scratch paper slides the sidebar.
+    private var scratchPan: UIPanGestureRecognizer?
+    /// The size (points) its torn edges were made for.
+    private var scratchMaskSize: CGSize = .zero
     /// Which canvas each recent stroke went on, oldest first (true: the
     /// scratch paper), so Undo takes back the latest of either; and those
     /// Undo took back, for Redo.
@@ -346,15 +350,6 @@ final class CanvasViewController: UIViewController {
         cv.renderer = r
         cv.delegate = r
         cv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        // Clear round the page, where the view's colour (the Background
-        // tab's) and the scratch paper show through; the Pencil off the
-        // page, over the paper, paints on it.
-        cv.isOpaque = false
-        cv.layer.isOpaque = false
-        cv.backgroundColor = .clear
-        cv.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        r.gutterColor = SIMD4<Float>(0, 0, 0, 0)
-        cv.offPage = scratchView
         view.addSubview(cv)
         canvasView = cv
         showBackground(CanvasBackground.color)
@@ -510,28 +505,58 @@ final class CanvasViewController: UIViewController {
 
     // MARK: - Scratch paper
 
-    /// A strip of dot paper down the screen's left edge, the sidebar's
-    /// width and the window's height, under the sidebar and the page: a
-    /// canvas of its own, fixed to the screen, at a canvas pixel to a
-    /// screen pixel. A stroke the Pencil starts off the page over it goes
-    /// on it (see CanvasView.offPage), where the sidebar has no control
-    /// (see PassThroughView.passesContainers); the eyedropper reads it.
-    /// Its paint dries as the page's does, Undo takes back its strokes in
-    /// turn with the page's, and Clear Scratch Paper (in the menu) takes
-    /// it all off; it is not saved.
+    /// A torn sheet of dot paper in the sidebar, under Move, Zoom and the
+    /// recent brushes: the sidebar's width and as tall as the space under
+    /// the top bar, so the sidebar runs past the screen's foot and slides
+    /// up to show it all. A canvas of its own at a canvas pixel to a screen
+    /// pixel. The Pencil paints on it with the tool in use (not while the
+    /// move, cut or stamp tool is); one finger slides the sidebar, as its
+    /// handle does, and never the page; a finger held still picks a colour
+    /// from it; two- and three-finger taps undo and redo. Its paint dries
+    /// as the page's does, Undo takes back its strokes in turn with the
+    /// page's, and Clear Scratch Paper (in the menu) takes it all off; it
+    /// is not saved. Its edges are torn as the tear tool tears a piece
+    /// (see TornPaper).
     private func buildScratchPaper(device: MTLDevice) {
         guard let sr = Renderer(device: device) else { return }
-        let sv = CanvasView(frame: CGRect(x: 0, y: 0, width: Self.sidebarWidth, height: view.bounds.height),
-                            device: device)
+        let sv = CanvasView(frame: CGRect(x: 0, y: 0, width: Self.sidebarWidth, height: 100), device: device)
         sv.renderer = sr
         sv.delegate = sr
+        sv.translatesAutoresizingMaskIntoConstraints = false
         // Not drawn until it has its canvas (layoutScratchPaper).
         sv.isPaused = true
-        // Its strokes come from the page's canvas view, over it.
-        sv.isUserInteractionEnabled = false
         sv.onStroke = { [weak self] in self?.strokeStarted(onScratch: true) }
-        sv.clearColor = MTLClearColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 1)
-        view.addSubview(sv)
+        sv.onLayout = { [weak self] in self?.layoutScratchPaper() }
+        // Clear past its canvas and where its edges are torn away.
+        sv.isOpaque = false
+        sv.layer.isOpaque = false
+        sv.backgroundColor = .clear
+        sv.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        sr.gutterColor = SIMD4<Float>(0, 0, 0, 0)
+        sv.accessibilityLabel = "Scratch paper"
+        sv.accessibilityHint = "Paint on it with the Pencil to try a colour. Drag with a finger to slide the sidebar."
+
+        // Fingers: one (or two) slide the sidebar as its handle does; a
+        // tap of two or three undoes or redoes; one held still picks a
+        // colour. None of them reach the page.
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(sidebarHandleDragged(_:)))
+        pan.maximumNumberOfTouches = 2
+        pan.delegate = self
+        let undoTap = UITapGestureRecognizer(target: self, action: #selector(twoFingerTapped))
+        undoTap.numberOfTouchesRequired = 2
+        undoTap.require(toFail: pan)
+        let redoTap = UITapGestureRecognizer(target: self, action: #selector(threeFingerTapped))
+        redoTap.numberOfTouchesRequired = 3
+        redoTap.require(toFail: pan)
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(longPressed(_:)))
+        hold.minimumPressDuration = 0.45
+        hold.allowableMovement = 12
+        hold.delegate = self
+        for g in [pan, undoTap, redoTap, hold] as [UIGestureRecognizer] {
+            g.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+            sv.addGestureRecognizer(g)
+        }
+        scratchPan = pan
         scratchRenderer = sr
         scratchView = sv
     }
@@ -540,22 +565,21 @@ final class CanvasViewController: UIViewController {
     private static let scratchPaper = SurfaceKind(grain: 24, pattern: .dot, spacing: SurfaceKind.usualSpacing,
                                                   hue: 0, tint: 0, dark: false)
 
-    /// The strip down the left edge; its canvas is made the first time the
-    /// view is laid out in its window (or on a taller screen), as tall as
-    /// the screen's long side, so turning the iPad keeps its paint where
-    /// it was (what is past the bottom shows again turned back).
+    /// The sheet's canvas, made the first time it is laid out in the window
+    /// (or on a taller screen) as tall as the screen's long side, so
+    /// turning the iPad keeps its paint where it was (in the shorter
+    /// orientation the sheet is shorter, and its foot is out of sight);
+    /// and its torn edges, made again when its size changes.
     private func layoutScratchPaper() {
-        guard let sr = scratchRenderer, let sv = scratchView else { return }
-        let b = view.bounds
-        guard b.width > 0, b.height > 0, view.window != nil else { return }
-        let width = Self.sidebarWidth
-        sv.frame = CGRect(x: 0, y: 0, width: width, height: b.height)
+        guard let sr = scratchRenderer, let sv = scratchView, view.window != nil else { return }
+        let b = sv.bounds
+        guard b.width > 0, b.height > 0 else { return }
         let scale = sv.contentScaleFactor
-        var long = max(b.width, b.height)
+        var long = max(view.bounds.width, view.bounds.height)
         if let screen = view.window?.windowScene?.screen {
             long = max(long, screen.bounds.width, screen.bounds.height)
         }
-        let size = SIMD2<Float>(Float((width * scale).rounded()), Float((long * scale).rounded()))
+        let size = SIMD2<Float>(Float((b.width * scale).rounded()), Float((max(long, b.height) * scale).rounded()))
         let have = sr.latestDocument.size
         if have.x < size.x - 0.5 || have.y < size.y - 0.5 {
             // A canvas pixel to a screen pixel: sharp as the screen.
@@ -566,11 +590,38 @@ final class CanvasViewController: UIViewController {
             undonePaint.removeAll { $0 }
         }
         sv.isPaused = false
-        // A reference pixel to a screen pixel, from the top: on a screen
-        // shorter than the canvas its foot runs past the bottom edge.
+        // A reference pixel to a screen pixel, from the top: the canvas's
+        // foot runs past the sheet's when the sheet is shorter.
         let shown = CGSize(width: CGFloat(sr.latestDocument.size.x) / scale,
                            height: CGFloat(sr.latestDocument.size.y) / scale)
-        sr.setDisplayInsets(top: 0, left: 0, bottom: b.height - shown.height, right: width - shown.width, scale: scale)
+        sr.setDisplayInsets(top: 0, left: 0, bottom: b.height - shown.height, right: b.width - shown.width,
+                            scale: scale)
+        tearScratchEdges(size: b.size, scale: scale)
+    }
+
+    /// Masks the sheet with torn edges for its size (worked out off the
+    /// main thread; the newest size wins).
+    private func tearScratchEdges(size: CGSize, scale: CGFloat) {
+        guard let sv = scratchView, size != scratchMaskSize else { return }
+        scratchMaskSize = size
+        let w = Int((size.width * scale).rounded()), h = Int((size.height * scale).rounded())
+        // As the tear tool tears at a medium press (12 points), the torn
+        // line wandering about 9 points in from each edge.
+        let radius = Float(12 * scale), inset = Float(9 * scale)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let image = TornPaper.mask(width: w, height: h, radius: radius, inset: inset)
+            DispatchQueue.main.async {
+                guard let self = self, self.scratchMaskSize == size, let image = image else { return }
+                let mask = sv.layer.mask ?? CALayer()
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                mask.contents = image
+                mask.contentsScale = scale
+                mask.frame = CGRect(origin: .zero, size: size)
+                CATransaction.commit()
+                if sv.layer.mask !== mask { sv.layer.mask = mask }
+            }
+        }
     }
 
     /// Clear Scratch Paper: all the paint off it.
@@ -583,15 +634,14 @@ final class CanvasViewController: UIViewController {
 
     // MARK: - Background
 
-    /// The colour round the page (sRGB 0...1): the view's own, which shows
-    /// through the page's clear gutter, and the magnifier's past the
-    /// page's edge (and the scratch paper's, were its canvas ever short).
+    /// The colour round the page (sRGB 0...1): the page canvas's gutter
+    /// (and the view's own, under it), and the magnifier's past the page's
+    /// edge.
     private func showBackground(_ rgb: SIMD3<Float>) {
         view.backgroundColor = UIColor(red: CGFloat(rgb.x), green: CGFloat(rgb.y), blue: CGFloat(rgb.z), alpha: 1)
+        renderer?.gutterColor = SIMD4<Float>(rgb.x, rgb.y, rgb.z, 1)
         renderer?.magnifierGutter = rgb
-        scratchRenderer?.gutterColor = SIMD4<Float>(rgb.x, rgb.y, rgb.z, 1)
-        scratchRenderer?.magnifierGutter = rgb
-        scratchView?.clearColor = MTLClearColor(red: Double(rgb.x), green: Double(rgb.y), blue: Double(rgb.z), alpha: 1)
+        canvasView?.clearColor = MTLClearColor(red: Double(rgb.x), green: Double(rgb.y), blue: Double(rgb.z), alpha: 1)
     }
 
     /// The Background tab's colour chosen.
@@ -668,14 +718,13 @@ final class CanvasViewController: UIViewController {
         let m = Self.canvasMargin
         let buttons = row.convert(row.bounds, to: cv)
         let chips = colorHolder.convert(colorHolder.bounds, to: cv)
-        // The page starts a margin past the sidebar column (the scratch
-        // paper's right edge; the tools' tips stop just short of it). A
-        // fixed figure: where the sidebar has slid to changes nothing
-        // here. Its top edge leaves the chips' tops showing, the rest
-        // tucked under it.
+        // The page starts at the sidebar column's right edge (the tools'
+        // tips stop just short of it). A fixed figure: where the sidebar
+        // has slid to changes nothing here. Its top edge leaves the
+        // chips' tops showing, the rest tucked under it.
         let shows = Self.colorBadgeRoom + Self.colorChip - Self.colorTuck
         let top = max(buttons.maxY + buttons.minY, chips.minY + shows)
-        let left: CGFloat = Self.sidebarWidth + m
+        let left: CGFloat = Self.sidebarWidth
         r.setDisplayInsets(top: max(top, m), left: max(left, m), bottom: m, right: m, scale: cv.contentScaleFactor)
         r.cornerRadius = currentNotebook != nil ? Float(Self.pageCornerRadius * cv.contentScaleFactor) : 0
         updateChipMask()
@@ -1348,7 +1397,7 @@ final class CanvasViewController: UIViewController {
         recentBrushButton.setImage(UIImage(systemName: "clock.arrow.circlepath",
                                            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)),
                                    for: .normal)
-        recentBrushButton.tintColor = UIColor(white: scratchRenderer != nil ? 0.4 : 0.62, alpha: 1)
+        recentBrushButton.tintColor = UIColor(white: 0.62, alpha: 1)
         recentBrushButton.accessibilityLabel = "Recent brushes"
         recentBrushButton.addTarget(self, action: #selector(recentBrushesTapped), for: .touchUpInside)
         recentBrushButton.translatesAutoresizingMaskIntoConstraints = false
@@ -1376,16 +1425,16 @@ final class CanvasViewController: UIViewController {
         // The sections, one above the other, centred top to bottom in the
         // space between the top bar and the bottom of the screen. When they
         // are taller than that space, the handle slides them.
-        let sidebar = UIStackView(arrangedSubviews: [palette, presetsPanel])
+        // Under them, the scratch paper.
+        let sidebar = UIStackView(arrangedSubviews: [palette, presetsPanel] + (scratchView.map { [$0] } ?? []))
         sidebar.axis = .vertical
         sidebar.spacing = 8
+        sidebar.setCustomSpacing(4, after: presetsPanel)
         sidebar.alignment = .leading
         sidebar.translatesAutoresizingMaskIntoConstraints = false
         // Clipped at the top bar's bottom edge, so what slides up goes out
-        // of sight under it. Between its controls the Pencil reaches the
-        // scratch paper under it.
+        // of sight under it.
         sidebarClip.clipsToBounds = true
-        sidebarClip.passesContainers = true
         sidebarClip.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(sidebarClip)
         sidebarClip.addSubview(sidebar)
@@ -1448,6 +1497,14 @@ final class CanvasViewController: UIViewController {
             navStack.leadingAnchor.constraint(equalTo: presetsPanel.contentView.leadingAnchor),
             navStack.trailingAnchor.constraint(equalTo: presetsPanel.contentView.trailingAnchor),
         ])
+        if let sv = scratchView {
+            // The scratch paper as wide as the column, as tall as the space
+            // under the top bar.
+            NSLayoutConstraint.activate([
+                sv.widthAnchor.constraint(equalToConstant: Self.sidebarWidth),
+                sv.heightAnchor.constraint(equalTo: area.heightAnchor),
+            ])
+        }
         presets = ToolPreset.load()
         rebuildPresets()
         if let saved = UserDefaults.standard.object(forKey: Self.sidebarOffsetKey) as? Double {
@@ -1475,22 +1532,24 @@ final class CanvasViewController: UIViewController {
         if let o = sidebarOffset {
             want = clampedSidebarOffset(o)
         } else {
-            // Centred; when taller than the space, from its top, but never
-            // so low that the handle goes off the bottom.
+            // Centred; when taller than the space (as it is with the scratch
+            // paper under it), from its top, but never so low that the
+            // handle goes off the bottom.
             let content = sidebar.bounds.height
             want = clampedSidebarOffset(areaTop + max(0, (area.layoutFrame.height - content) / 2))
         }
         if abs(top.constant - want) > 0.5 { top.constant = want }
     }
 
-    /// The handle stays in sight: no higher than the top bar's bottom edge
-    /// (the tools above it go under the bar) and no lower than leaves it
-    /// above the bottom of the presets' space.
+    /// The handle goes no lower than leaves it above the bottom of the
+    /// sidebar's space, and no higher than the top bar's bottom edge (the
+    /// tools above it go under the bar), or than shows the scratch paper's
+    /// foot at the bottom of the space, whichever is higher up.
     private func clampedSidebarOffset(_ offset: CGFloat) -> CGFloat {
         guard let sidebar = sidebarView, let area = sidebarArea, sidebarClip.bounds.height > 0 else { return offset }
         let handle = sidebarHandle.convert(sidebarHandle.bounds, to: sidebar)
         let areaBottom = area.layoutFrame.maxY - sidebarClip.frame.minY
-        let lo = -handle.minY
+        let lo = min(-handle.minY, areaBottom - sidebar.bounds.height)
         let hi = areaBottom - handle.maxY - 6
         return min(max(offset, lo), max(hi, lo))
     }
@@ -1646,9 +1705,6 @@ final class CanvasViewController: UIViewController {
     private func makeSidebarPanel() -> BarView {
         let p = BarView()
         p.translatesAutoresizingMaskIntoConstraints = false
-        // On the scratch paper: dark icons (the settings trays keep their
-        // own dark look).
-        if scratchRenderer != nil { p.overrideUserInterfaceStyle = .light }
         return p
     }
 
@@ -2340,6 +2396,7 @@ final class CanvasViewController: UIViewController {
         canvasView?.cutMode = cut
         // The stamp takes the Pencil: it moves and prints the stamp.
         canvasView?.stampMode = stamp
+        scratchView?.drawingDisabled = move || cut || stamp
         stampOverlay.setActive(stamp)
         // With the move or cut tool one finger drags or cuts, so only two
         // slide the page.
@@ -3844,7 +3901,7 @@ final class CanvasViewController: UIViewController {
     @objc private func twoFingerTapped() {
         // Fingers resting on the glass while the Pencil draws are not an undo.
         // Nor is a tap while a drawing opens or redraws, or a crop is chosen.
-        guard canvasView?.isDrawing != true, editsEnabled else { return }
+        guard canvasView?.isDrawing != true, scratchView?.isDrawing != true, editsEnabled else { return }
         undoTapped()
     }
 
@@ -3869,7 +3926,7 @@ final class CanvasViewController: UIViewController {
     }
 
     @objc private func threeFingerTapped() {
-        guard canvasView?.isDrawing != true, editsEnabled else { return }
+        guard canvasView?.isDrawing != true, scratchView?.isDrawing != true, editsEnabled else { return }
         redoTapped()
     }
 
@@ -3892,11 +3949,12 @@ final class CanvasViewController: UIViewController {
     }
 
     /// Where the eyedropper reads at a point (in the controller's view):
-    /// the page, or off it over the scratch paper, the paper.
+    /// the scratch paper where it shows, else the page.
     private func pickSource(at viewPoint: CGPoint) -> (view: CanvasView, renderer: Renderer)? {
         guard let cv = canvasView, let r = renderer else { return nil }
-        if let sv = scratchView, let sr = scratchRenderer, sv.frame.contains(viewPoint),
-           !r.isInsideFrame(viewPoint: view.convert(viewPoint, to: cv), scale: cv.contentScaleFactor) {
+        if let sv = scratchView, let sr = scratchRenderer, sv.window != nil,
+           sv.bounds.contains(view.convert(viewPoint, to: sv)),
+           sidebarClip.bounds.contains(view.convert(viewPoint, to: sidebarClip)) {
             return (sv, sr)
         }
         return (cv, r)
@@ -4537,7 +4595,7 @@ extension CanvasViewController: UIGestureRecognizerDelegate {
         if stampMode && stampOverlay.claims(touch) { return false }
         // A palm resting while the Pencil draws neither picks a colour nor
         // slides the page.
-        guard g is UILongPressGestureRecognizer || g === panGesture else { return true }
+        guard g is UILongPressGestureRecognizer || g === panGesture || g === scratchPan else { return true }
         return touch.majorRadius - touch.majorRadiusTolerance < 55
     }
 
@@ -4550,9 +4608,12 @@ extension CanvasViewController: UIGestureRecognizerDelegate {
             return g.numberOfTouches >= 2 || (!moveMode && !cutMode)
         }
         if g === twistGesture { return canvasView?.isDrawing != true }
+        // The scratch paper slides the sidebar, but not under the Pencil.
+        if g === scratchPan { return scratchView?.isDrawing != true }
         guard g is UILongPressGestureRecognizer else { return true }
         // Not while the Pencil draws, nor in move mode (a finger drags there).
-        return canvasView?.isDrawing != true && renderer?.isMoving != true && brushActive && !placing
+        return canvasView?.isDrawing != true && scratchView?.isDrawing != true && renderer?.isMoving != true
+            && brushActive && !placing
     }
 
     // Two fingers turn and slide the page at once.
@@ -4649,6 +4710,148 @@ final class EyedropperMagnifier: UIView {
 
     func show(_ image: CGImage) { picture.image = UIImage(cgImage: image) }
     func clear() { picture.image = nil }
+}
+
+/// Torn paper edges, as the tear tool tears a floating piece: the same
+/// torn line, fringe of fibres and thinner split band (splat::tearLeft
+/// and the noise under it in SplatCore.h, worked out here on the CPU for
+/// a picture used once).
+enum TornPaper {
+    /// A mask for a sheet `width` x `height` pixels torn along all four
+    /// edges, as by pulls of the tear tool `radius` pixels wide just
+    /// outside it, so the torn line wanders about `inset` pixels in: white,
+    /// its alpha what is left of the paper (premultiplied sRGB RGBA).
+    static func mask(width w: Int, height h: Int, radius r: Float, inset: Float) -> CGImage? {
+        guard w > 0, h > 0, r > 0 else { return nil }
+        let W = Float(w), H = Float(h)
+        let near = inset - r, far = W + r - inset, foot = H + r - inset
+        let past = r * 4
+        // Left, right, top and bottom.
+        let pulls: [(SIMD3<Float>, SIMD3<Float>)] = [
+            (SIMD3(near, -past, r), SIMD3(near, H + past, r)),
+            (SIMD3(far, -past, r), SIMD3(far, H + past, r)),
+            (SIMD3(-past, near, r), SIMD3(W + past, near, r)),
+            (SIMD3(-past, foot, r), SIMD3(W + past, foot, r)),
+        ]
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        for y in 0..<h {
+            for x in 0..<w {
+                let q = SIMD2<Float>(Float(x) + 0.5, Float(y) + 0.5)
+                var left: Float = 1
+                for (a, b) in pulls where left > 0 { left = min(left, Self.left(q, a, b)) }
+                let v = UInt8((left * 255).rounded())
+                let o = (y * w + x) * 4
+                px[o] = v; px[o + 1] = v; px[o + 2] = v; px[o + 3] = v
+            }
+        }
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let provider = CGDataProvider(data: Data(px) as CFData) else { return nil }
+        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: space,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    /// splat::tearLeft: how much of the paper is left at q after a pull
+    /// from a to b (xy and the radius); 1 out of reach.
+    static func left(_ q: SIMD2<Float>, _ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float {
+        let pa = SIMD2<Float>(a.x, a.y)
+        let ab = SIMD2<Float>(b.x - a.x, b.y - a.y)
+        let l2 = (ab * ab).sum()
+        let t = l2 > 1e-6 ? min(max(((q - pa) * ab).sum() / l2, 0), 1) : 0
+        let off = q - (pa + ab * t)
+        let d = (off * off).sum().squareRoot()
+        let r = a.z + (b.z - a.z) * t
+        let fringe = 3 + 0.4 * r
+        if !(r > 0) || d > r * 1.9 + fringe + 4 { return 1 }
+        let edge = r * (1 + 0.42 * fbm(q / 55, 11, 3)) + 0.22 * r * fbm(q / 9, 17, 3) + 1 * fbm(q / 2.2, 23, 2)
+        let e = d - edge
+        // Well inside the torn line and past the split band, or well out
+        // past the fringe, it comes out whole or gone whatever the fibres.
+        let band = r * 0.45 * max(fbm(q / 30, 53, 3) + 0.3, 0) + 1.2
+        if e >= max(band, 2) { return 1 }
+        if e < -(fringe + 1.5) { return 0 }
+        let fibre = fibres(q)
+        let reach = fringe * (0.15 + 0.85 * smoothstep(0.3, 0.75, noise(q / 6, 43)))
+        let hairs = fibre * (1 - smoothstep(0, reach, max(-e, 0))) * 0.9
+        let body = smoothstep(-0.4, 0.9, e + (fibre - 0.3) * 1.5)
+        let split = 1 - smoothstep(0, band, e)
+        let thin = 1 - split * 0.5 * (1 - fibre)
+        return min(max(max(body * thin, hairs), 0), 1)
+    }
+
+    private static func smoothstep(_ e0: Float, _ e1: Float, _ x: Float) -> Float {
+        let t = min(max((x - e0) / (e1 - e0), 0), 1)
+        return t * t * (3 - 2 * t)
+    }
+
+    // splat::hashU, hash2i, h01 and h2.
+    private static func hashU(_ v: UInt32) -> UInt32 {
+        var x = v
+        x ^= x >> 16; x = x &* 0x7feb352d
+        x ^= x >> 15; x = x &* 0x846ca68b
+        x ^= x >> 16
+        return x
+    }
+
+    private static func hash2i(_ x: Int32, _ y: Int32, _ seed: UInt32) -> UInt32 {
+        hashU(UInt32(bitPattern: x) &* 0x8da6b343 &+ hashU(UInt32(bitPattern: y) &* 0xd8163841 &+ seed &* 0xcb1ab31f))
+    }
+
+    private static func h01(_ h: UInt32) -> Float { Float(h >> 8) * (1 / 16_777_216) }
+
+    private static func h2(_ h: UInt32) -> SIMD2<Float> { SIMD2(h01(h), h01(hashU(h ^ 0x9e37_79b9))) }
+
+    /// splat::tearNoise: value noise, 0...1.
+    private static func noise(_ p: SIMD2<Float>, _ seed: UInt32) -> Float {
+        let i = p.rounded(.down)
+        let f = p - i
+        let ix = Int32(i.x), iy = Int32(i.y)
+        let a = h01(hash2i(ix, iy, seed)), b = h01(hash2i(ix &+ 1, iy, seed))
+        let c = h01(hash2i(ix, iy &+ 1, seed)), d = h01(hash2i(ix &+ 1, iy &+ 1, seed))
+        let u = f * f * (3 - 2 * f)
+        let top = a + (b - a) * u.x, bottom = c + (d - c) * u.x
+        return top + (bottom - top) * u.y
+    }
+
+    /// splat::tearFbm: value noise at a few sizes, -1...1.
+    private static func fbm(_ start: SIMD2<Float>, _ seed: UInt32, _ octaves: Int) -> Float {
+        var sum: Float = 0, amp: Float = 0.5, total: Float = 0
+        var p = start
+        for o in 0..<octaves {
+            sum += amp * noise(p, seed &+ UInt32(o))
+            total += amp
+            amp *= 0.55
+            p *= 2.03
+        }
+        return sum / total * 2 - 1
+    }
+
+    /// splat::tearFibres: loose fibres, thin strands every way, 0...1.
+    private static func fibres(_ p: SIMD2<Float>) -> Float {
+        let cell: Float = 7
+        let c = (p / cell).rounded(.down)
+        var acc: Float = 0
+        for dy: Int32 in -1...1 {
+            for dx: Int32 in -1...1 {
+                let cx = Int32(c.x) &+ dx, cy = Int32(c.y) &+ dy
+                for k: UInt32 in 0..<3 {
+                    let h = hash2i(cx, cy, 61 &+ k &* 7919)
+                    let ctr = (SIMD2<Float>(Float(cx), Float(cy)) + h2(h)) * cell
+                    let ang = h01(hashU(h &+ 1)) * 3.14159265
+                    let dir = SIMD2<Float>(cos(ang), sin(ang))
+                    let halfLen = cell * (0.3 + 0.5 * h01(hashU(h &+ 2)))
+                    let width = 0.15 + 0.3 * h01(hashU(h &+ 3))
+                    let rel = p - ctr
+                    let t = min(max((rel * dir).sum(), -halfLen), halfLen)
+                    let off = rel - dir * t
+                    let d = (off * off).sum().squareRoot()
+                    let taper = 1 - 0.6 * smoothstep(halfLen * 0.4, halfLen, abs(t))
+                    acc = max(acc, (1 - smoothstep(width, width + 0.7, d)) * taper)
+                }
+            }
+        }
+        return acc
+    }
 }
 
 /// The colour round the page (the Background tab), kept between launches.
@@ -5448,25 +5651,9 @@ final class LayoutReportingView: UIView {
 }
 
 final class PassThroughView: UIView {
-    /// Touches on a subview that answers none (a stack or a clear holder,
-    /// with no control or gesture in it or round it) go through as well:
-    /// the sidebar, over the scratch paper.
-    var passesContainers = false
-
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard let hit = super.hitTest(point, with: event), hit !== self else { return nil }
-        return passesContainers && !answersTouches(hit) ? nil : hit
-    }
-
-    private func answersTouches(_ v: UIView) -> Bool {
-        // A filled box (a tray) keeps what lands on it.
-        if let c = v.backgroundColor, c.cgColor.alpha > 0.01 { return true }
-        var u: UIView? = v
-        while let w = u, w !== self {
-            if w is UIControl || !(w.gestureRecognizers ?? []).isEmpty { return true }
-            u = w.superview
-        }
-        return false
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
     }
 }
 
