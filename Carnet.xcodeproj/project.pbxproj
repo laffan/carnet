@@ -27,6 +27,7 @@
 		C1A0B2C3D4E5F60718293A43 /* DocumentBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A0B2C3D4E5F60718293A44 /* DocumentBrowser.swift */; };
 		C1A0B2C3D4E5F60718293A45 /* ColorWheel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A0B2C3D4E5F60718293A46 /* ColorWheel.swift */; };
 		C1A0B2C3D4E5F60718293A47 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C1A0B2C3D4E5F60718293A48 /* Assets.xcassets */; };
+		E3C2D4B5F60718293A4B5C62 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E3C2D4B5F60718293A4B5C61 /* PrivacyInfo.xcprivacy */; };
 		D2B1C3A4E5F60718293A4B51 /* LayeredScrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2B1C3A4E5F60718293A4B52 /* LayeredScrap.swift */; };
 		D2B1C3A4E5F60718293A4B53 /* LayersPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2B1C3A4E5F60718293A4B54 /* LayersPanel.swift */; };
 		D2B1C3A4E5F60718293A4B55 /* PSDCodec.c in Sources */ = {isa = PBXBuildFile; fileRef = D2B1C3A4E5F60718293A4B56 /* PSDCodec.c */; };
@@ -58,6 +59,7 @@
 		C1A0B2C3D4E5F60718293A44 /* DocumentBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DocumentBrowser.swift"; sourceTree = "<group>"; };
 		C1A0B2C3D4E5F60718293A46 /* ColorWheel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ColorWheel.swift"; sourceTree = "<group>"; };
 		C1A0B2C3D4E5F60718293A48 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		E3C2D4B5F60718293A4B5C61 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		D2B1C3A4E5F60718293A4B52 /* LayeredScrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LayeredScrap.swift"; sourceTree = "<group>"; };
 		D2B1C3A4E5F60718293A4B54 /* LayersPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LayersPanel.swift"; sourceTree = "<group>"; };
 		D2B1C3A4E5F60718293A4B56 /* PSDCodec.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "PSDCodec.c"; sourceTree = "<group>"; };
@@ -100,6 +102,7 @@
 				951F2DC6E7FD8987C1EAD216 /* Shaders */,
 				C1A0B2C3D4E5F60718293A48 /* Assets.xcassets */,
 				D2B1C3A4E5F60718293A4B58 /* Info.plist */,
+				E3C2D4B5F60718293A4B5C61 /* PrivacyInfo.xcprivacy */,
 			);
 			path = Carnet;
 			sourceTree = "<group>";
@@ -211,6 +214,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C1A0B2C3D4E5F60718293A47 /* Assets.xcassets in Resources */,
+				E3C2D4B5F60718293A4B5C62 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -304,10 +308,12 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon";
 				CODE_SIGN_STYLE = "Automatic";
 				CURRENT_PROJECT_VERSION = "1";
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 6DD9DB2M63;
 				GENERATE_INFOPLIST_FILE = "YES";
 				INFOPLIST_FILE = "Carnet/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Carnet";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = "NO";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Carnet saves the pictures you export to your photo library.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = "YES";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = "YES";
 				INFOPLIST_KEY_UILaunchScreen_Generation = "YES";
@@ -340,10 +346,12 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon";
 				CODE_SIGN_STYLE = "Automatic";
 				CURRENT_PROJECT_VERSION = "1";
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 6DD9DB2M63;
 				GENERATE_INFOPLIST_FILE = "YES";
 				INFOPLIST_FILE = "Carnet/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Carnet";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = "NO";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Carnet saves the pictures you export to your photo library.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = "YES";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = "YES";
 				INFOPLIST_KEY_UILaunchScreen_Generation = "YES";
