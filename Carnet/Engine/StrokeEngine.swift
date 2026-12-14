@@ -10,7 +10,7 @@ public enum ToolKind: Int, CaseIterable {
     case ink = 0
     case pencil = 1
     case oil = 2
-    /// Drinks wet ink (SPLAT_TOOL_SPONGE); lays nothing.
+    /// Drinks wet ink (CARNET_TOOL_SPONGE); lays nothing.
     case sponge = 3
 }
 
@@ -36,7 +36,7 @@ public struct StylusSample {
     }
 }
 
-/// Mirrors the C struct `SplatDab` field for field.
+/// Mirrors the C struct `CarnetDab` field for field.
 public struct Dab {
     public var pos: SIMD2<Float>
     public var dir: SIMD2<Float>
@@ -340,17 +340,17 @@ public final class StrokeEngine {
             let tipRadius: Float = R * (0.52 + 0.48 * pressure)
             return max(0.5, 0.52 * tipRadius)
         case .ink:
-            // Must follow the brush's pressure -> radius law in SplatCore.h
+            // Must follow the brush's pressure -> radius law in CarnetCore.h
             // (inkBrushDeposit) so a hairline does not bead.
             let r = R * (0.07 + 0.93 * pressure * (0.75 + 0.25 * pressure))
             return max(0.5, 0.34 * max(r, 0.8))
         case .oil:
-            // oilFootprint() in SplatCore.h.
+            // oilFootprint() in CarnetCore.h.
             let p = min(max(pressure, 0), 1)
             let f = max(p * (0.75 + 0.25 * p), 0.02)
             return max(1.0, 0.09 * R * f)
         case .sponge:
-            // inkSpongeRadius() in SplatCore.h: the same width at any
+            // inkSpongeRadius() in CarnetCore.h: the same width at any
             // pressure. Close dabs, as the oil brush's, since it works wet
             // paint as an empty oil brush does.
             return max(0.5, 0.1 * max(R, 1))

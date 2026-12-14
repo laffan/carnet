@@ -1,12 +1,12 @@
 # Pencil and ink on M1 iPad
 
-**Proposed for review** · Based on Splat commit `f8c8aa1`
+**Proposed for review** · Based on Carnet commit `f8c8aa1`
 
 A single 4B stroke should go from broken silver-gray grain to a nearly black core as the artist presses down. An ink stroke should keep moving after lift. A pause should leave a pool that can feed a thinner section of the same stroke, with a dried shape that records both the brush pressure and the amount of water. Art Set 4 is the reference for judging the feel in hand.
 
 ## What the current engine gives us
 
-Splat already tracks graphite, burnish, paper relief, surface water, fibre moisture, suspended pigment and dry stain. It also has coalesced Pencil input and a CPU harness that runs the shared brush equations. The first implementation should build on those assets and keep the existing size, load and water controls.
+Carnet already tracks graphite, burnish, paper relief, surface water, fibre moisture, suspended pigment and dry stain. It also has coalesced Pencil input and a CPU harness that runs the shared brush equations. The first implementation should build on those assets and keep the existing size, load and water controls.
 
 | Finding at the base commit | Consequence for the work |
 | --- | --- |

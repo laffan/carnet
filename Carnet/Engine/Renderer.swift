@@ -3,7 +3,7 @@
 // Owns the canvas textures and schedules the Metal kernels in Kernels.metal.
 //
 // Dabs can be presented on every display refresh. Ink runs on two grids
-// (see SplatCore.h): fine pixels for water and pigment, a 4x coarser grid
+// (see CarnetCore.h): fine pixels for water and pigment, a 4x coarser grid
 // for flow and fibre moisture. InkScheduler (CanvasTiles.swift) steps fresh
 // or flowing tiles every refresh and merely drying tiles ten times a
 // second. The GPU reports per-tile state when a frame slot is reused.
@@ -57,8 +57,8 @@ struct ToolState {
 
     var canvasRadius: Float { radius * resScale }
 
-    var params: SplatToolParams {
-        var p = SplatToolParams()
+    var params: CarnetToolParams {
+        var p = CarnetToolParams()
         p.color = SIMD4<Float>(color, 1)
         p.radius = canvasRadius
         p.load = load
@@ -127,12 +127,12 @@ struct ToolState {
     }
 }
 
-/// The paper: one of four textures (SPLAT_SURFACE_FLAT ... DOT) in light
+/// The paper: one of four textures (CARNET_SURFACE_FLAT ... DOT) in light
 /// or dark stock, or one set in the canvas settings (`custom`): a texture
 /// from smooth bristol to cold-press watercolour (`grain`), a printed
 /// pattern at a spacing, and a tint. Stored in documents as one Int32:
-/// `texture | SPLAT_SURFACE_DARK_BIT` when dark, the settings' fields
-/// packed above SPLAT_SURFACE_CUSTOM_BIT (see SplatTypes.h).
+/// `texture | CARNET_SURFACE_DARK_BIT` when dark, the settings' fields
+/// packed above CARNET_SURFACE_CUSTOM_BIT (see CarnetTypes.h).
 struct SurfaceKind: Equatable, Codable, CustomStringConvertible {
     enum Texture: Int, CaseIterable {
         case flat = 0
@@ -193,8 +193,8 @@ struct SurfaceKind: Equatable, Codable, CustomStringConvertible {
     init?(rawValue: Int) {
         // 4 was a "dark" texture (flat stock) before light/dark applied to all.
         if rawValue == 4 { self.init(.flat, dark: true); return }
-        let dark = rawValue & Int(SPLAT_SURFACE_DARK_BIT) != 0
-        if rawValue & Int(SPLAT_SURFACE_CUSTOM_BIT) != 0 {
+        let dark = rawValue & Int(CARNET_SURFACE_DARK_BIT) != 0
+        if rawValue & Int(CARNET_SURFACE_CUSTOM_BIT) != 0 {
             self.init(grain: (rawValue >> 6) & 127, pattern: Pattern(rawValue: (rawValue >> 13) & 7) ?? .none,
                       spacing: (rawValue >> 16) & 31, hue: (rawValue >> 21) & 63, tint: (rawValue >> 27) & 15,
                       dark: dark, patternOpacity: 100 - min((rawValue >> Self.fadeShift) & 127, 100))
@@ -205,9 +205,9 @@ struct SurfaceKind: Equatable, Codable, CustomStringConvertible {
     }
 
     var rawValue: Int {
-        var v = texture.rawValue | (dark ? Int(SPLAT_SURFACE_DARK_BIT) : 0)
+        var v = texture.rawValue | (dark ? Int(CARNET_SURFACE_DARK_BIT) : 0)
         if custom {
-            v |= Int(SPLAT_SURFACE_CUSTOM_BIT) | grain << 6 | pattern.rawValue << 13 | spacing << 16
+            v |= Int(CARNET_SURFACE_CUSTOM_BIT) | grain << 6 | pattern.rawValue << 13 | spacing << 16
                 | hue << 21 | tint << 27 | (100 - patternOpacity) << Self.fadeShift
         }
         return v
@@ -380,7 +380,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     // Graphite the sponge carries (rgb density, a amount).
     private var brushLeadA: MTLTexture!
     private var brushLeadB: MTLTexture!
-    // Coarse ink grid (SPLAT_INK_COARSE px per cell).
+    // Coarse ink grid (CARNET_INK_COARSE px per cell).
     private var coarseW = 0
     private var coarseH = 0
     private var cWater: MTLTexture!
@@ -514,7 +514,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     var magnifierGutter = SIMD3<Float>(0.17, 0.17, 0.18)
     /// A layered scrap (opened from a PSD): the layers under and over the
     /// open one, flattened (sRGB, premultiplied, canvas sized), which the
-    /// canvas is shown between (see SPLAT_COMPOSITE_LAYERS). Nil for any
+    /// canvas is shown between (see CARNET_COMPOSITE_LAYERS). Nil for any
     /// other drawing.
     private var layersUnder: MTLTexture?
     private var layersOver: MTLTexture?
@@ -624,7 +624,7 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     private func buildPipelines(_ library: MTLLibrary?) throws {
         guard let lib = library else {
-            throw NSError(domain: "Splat", code: 1,
+            throw NSError(domain: "Carnet", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "default.metallib not found"])
         }
         let names = ["k_paperInit", "k_canvasClear", "k_coarsePaper", "k_coarseClear", "k_pencil", "k_inkDeposit",
@@ -633,7 +633,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                      "k_liftPiece", "k_pieceFromImage", "k_placePiece", "k_tear", "k_pieceRaster", "k_stamp"]
         for n in names {
             guard let f = lib.makeFunction(name: n) else {
-                throw NSError(domain: "Splat", code: 2,
+                throw NSError(domain: "Carnet", code: 2,
                               userInfo: [NSLocalizedDescriptionKey: "missing kernel \(n)"])
             }
             let p = try device.makeComputePipelineState(function: f)
@@ -701,14 +701,14 @@ final class Renderer: NSObject, MTKViewDelegate {
         lead = makeTexture(.rgba16Float, w, h)
         soluble = makeTexture(.r16Float, w, h)
         display = makeTexture(.rgba8Unorm, w, h)
-        let br = Int(SPLAT_BRUSH_RES)
+        let br = Int(CARNET_BRUSH_RES)
         brushA = makeTexture(.rgba32Float, br, br)
         brushB = makeTexture(.rgba32Float, br, br)
         brushInkA = makeTexture(.rgba16Float, br, br)
         brushInkB = makeTexture(.rgba16Float, br, br)
         brushLeadA = makeTexture(.rgba16Float, br, br)
         brushLeadB = makeTexture(.rgba16Float, br, br)
-        let cs = Int(SPLAT_INK_COARSE)
+        let cs = Int(CARNET_INK_COARSE)
         coarseW = (w + cs - 1) / cs
         coarseH = (h + cs - 1) / cs
         cWater = makeTexture(.rgba16Float, coarseW, coarseH)
@@ -716,7 +716,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         cField = makeTexture(.rgba16Float, coarseW, coarseH)
         cFieldNext = makeTexture(.rgba16Float, coarseW, coarseH)
 
-        grid = CanvasTiles(width: w, height: h, side: Int(SPLAT_TILE_SIZE))
+        grid = CanvasTiles(width: w, height: h, side: Int(CARNET_TILE_SIZE))
         let n = grid.count
         inkTiles = InkScheduler(grid: grid, slots: Self.frameSlots)
         oilTiles = TileSet(capacity: n)
@@ -2015,28 +2015,28 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// Tears the stretch of a pull from `a` to `b` (tear units: x, y and
     /// the tool's radius) out of the piece's tear with k_tear, keeping the
     /// least of what was left and what this leaves, so pulls and stretches
-    /// can come in any order and tear the same (splat::tearLeft has the
+    /// can come in any order and tear the same (carnet::tearLeft has the
     /// look). Over the piece pixels within its reach only.
     private func encodeTear(_ enc: MTLComputeCommandEncoder, piece p: Piece, into tex: MTLTexture,
                             from a: SIMD3<Float>, to b: SIMD3<Float>, scale: Float) {
         guard let r = Renderer.tearRect(width: tex.width, height: tex.height, unit: p.tearUnit,
                                                          origin: p.tearOrigin, from: a, to: b,
                                                          scale: scale) else { return }
-        var T = SplatTearUniforms()
+        var T = CarnetTearUniforms()
         T.a = SIMD4<Float>(a.x, a.y, a.z, 0)
         T.b = SIMD4<Float>(b.x, b.y, b.z, 0)
         T.origin = p.tearOrigin
         T.unit = p.tearUnit
         T.scale = scale
         T.rect = SIMD4<Int32>(Int32(r.x0), Int32(r.y0), Int32(r.x1), Int32(r.y1))
-        enc.setBytes(&T, length: MemoryLayout<SplatTearUniforms>.stride, index: Int(BUF_TEAR))
+        enc.setBytes(&T, length: MemoryLayout<CarnetTearUniforms>.stride, index: Int(BUF_TEAR))
         enc.setTexture(tex, index: Int(TEX_PIECE_TEAR))
         dispatchRect(enc, "k_tear", width: r.x1 - r.x0, height: r.y1 - r.y0)
         needsPresent = true
     }
 
     /// The piece pixels a stretch of a pull can change (x1, y1 past the
-    /// end), nil when none: as far as splat::tearLeft reaches.
+    /// end), nil when none: as far as carnet::tearLeft reaches.
     static func tearRect(width w: Int, height h: Int, unit k: Float, origin: SIMD2<Float>,
                          from a: SIMD3<Float>, to b: SIMD3<Float>,
                          scale: Float = 1) -> (x0: Int, y0: Int, x1: Int, y1: Int)? {
@@ -2110,9 +2110,9 @@ final class Renderer: NSObject, MTKViewDelegate {
                          y1: min(Int(hi.y.rounded(.up)) + 2, canvasHeight))
     }
 
-    private func pieceUniforms(_ p: Piece, at pose: PiecePose? = nil, styled: Bool = false) -> SplatPieceUniforms {
+    private func pieceUniforms(_ p: Piece, at pose: PiecePose? = nil, styled: Bool = false) -> CarnetPieceUniforms {
         let pose = pose ?? p.pose
-        var P = SplatPieceUniforms()
+        var P = CarnetPieceUniforms()
         let scale = max(pose.scale, 1e-4)
         let c = cos(pose.rotation) / scale, s = sin(pose.rotation) / scale
         P.center = pose.center
@@ -2142,12 +2142,12 @@ final class Renderer: NSObject, MTKViewDelegate {
         return P
     }
 
-    /// How the copies differ, as SplatPieceWarp holds it: each copy's
+    /// How the copies differ, as CarnetPieceWarp holds it: each copy's
     /// offset off its grid (all zero unless the piece is placed or shown
     /// styled with a warped grid), and the turns' pivot, Scale's amount
     /// and the tints picked from (read only with copies jittered).
-    private func pieceWarp(_ p: Piece?, styled: Bool) -> SplatPieceWarp {
-        var out = SplatPieceWarp()
+    private func pieceWarp(_ p: Piece?, styled: Bool) -> CarnetPieceWarp {
+        var out = CarnetPieceWarp()
         guard styled, let p = p else { return out }
         if let w = p.copyWarp() {
             withUnsafeMutableBytes(of: &out.offset) { b in
@@ -2168,7 +2168,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                         v[k] = SIMD4<Float>(t.clamped(lowerBound: .zero, upperBound: SIMD3<Float>(repeating: 1)), w)
                     }
                 }
-                out.tintCount = Int32(min(tints.count, Int(SPLAT_PIECE_TINTS_MAX)))
+                out.tintCount = Int32(min(tints.count, Int(CARNET_PIECE_TINTS_MAX)))
             }
         }
         return out
@@ -2369,7 +2369,7 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     private func canRestore(_ snap: CanvasSnapshot, for doc: StrokeDocument) -> Bool {
         let size = doc.canvasSize
-        let cs = Int(SPLAT_INK_COARSE)
+        let cs = Int(CARNET_INK_COARSE)
         return snap.matches(doc) && snap.blockSize == undoBlockSize && snap.layerBytes == Self.undoLayerBytes &&
             snap.coarseW == (size.width + cs - 1) / cs && snap.coarseH == (size.height + cs - 1) / cs &&
             snap.payload.count <= device.maxBufferLength && snapshotFitsInMemory(snap.payload.count)
@@ -3133,7 +3133,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                let re = cb.makeRenderCommandEncoder(descriptor: rpd) {
                 let m = displayMapping()
                 let preview = moveShift.flatMap { s in movePaper.flatMap { p in moveMarks.map { (s, p, $0) } } }
-                var du = SplatDisplayUniforms()
+                var du = CarnetDisplayUniforms()
                 du.canvasSize = SIMD2<Float>(Float(canvasWidth), Float(canvasHeight))
                 du.offset = m.offset
                 du.scale = m.scale
@@ -3175,9 +3175,9 @@ final class Renderer: NSObject, MTKViewDelegate {
                     du.pieceJitterReach = P.jitterReach
                 }
                 re.setRenderPipelineState(pipe)
-                re.setFragmentBytes(&du, length: MemoryLayout<SplatDisplayUniforms>.stride, index: 0)
+                re.setFragmentBytes(&du, length: MemoryLayout<CarnetDisplayUniforms>.stride, index: 0)
                 var warp = pieceWarp(floating?.0, styled: true)
-                re.setFragmentBytes(&warp, length: MemoryLayout<SplatPieceWarp>.stride, index: 1)
+                re.setFragmentBytes(&warp, length: MemoryLayout<CarnetPieceWarp>.stride, index: 1)
                 re.setFragmentTexture(display, index: 0)
                 re.setFragmentTexture(preview?.1 ?? display, index: 1)
                 re.setFragmentTexture(preview?.2 ?? display, index: 2)
@@ -3198,10 +3198,10 @@ final class Renderer: NSObject, MTKViewDelegate {
                 let layers = preview == nil ? nil : shownLayers
                 re.setFragmentTexture(layers?.over ?? display, index: 12)
                 du.layers = layers == nil ? 0 : 1
-                re.setFragmentBytes(&du, length: MemoryLayout<SplatDisplayUniforms>.stride, index: 0)
+                re.setFragmentBytes(&du, length: MemoryLayout<CarnetDisplayUniforms>.stride, index: 0)
                 du.backdrop = backdrop == nil ? 0 : 1
                 if backdrop != nil {
-                    re.setFragmentBytes(&du, length: MemoryLayout<SplatDisplayUniforms>.stride, index: 0)
+                    re.setFragmentBytes(&du, length: MemoryLayout<CarnetDisplayUniforms>.stride, index: 0)
                 }
                 re.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
                 re.endEncoding()
@@ -3219,7 +3219,7 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     /// Seconds until the film of a typical ink stroke (radius 15, load 70%,
     /// water 50%, 100 px long) has gone, by drying multiplier k
-    /// (SplatSurfaceDrying), measured in the harness for each paper.
+    /// (CarnetSurfaceDrying), measured in the harness for each paper.
     private static let dryingK: [Float] = [10, 4, 2, 1, 0.5, 0.25, 0.12, 0.05, 0.02, 0.01]
     private static let dryingSeconds: [SurfaceKind.Texture: [Float]] = [
         .flat:       [0.8, 1.8, 3.1, 5.4, 10.5, 17.4, 32.6, 72.9, 162.8, 288.4],
@@ -3262,8 +3262,8 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     // MARK: - Uniforms
 
-    private func uniforms(tool t: ToolState? = nil) -> SplatUniforms {
-        var u = SplatUniforms()
+    private func uniforms(tool t: ToolState? = nil) -> CarnetUniforms {
+        var u = CarnetUniforms()
         u.canvasSize = SIMD2<Int32>(Int32(canvasWidth), Int32(canvasHeight))
         u.surfaceKind = surface.kind32
         u.patternFade = surface.patternFade
@@ -3276,19 +3276,19 @@ final class Renderer: NSObject, MTKViewDelegate {
         u.coarseH = Int32(coarseH)
         let L = simd_normalize(SIMD3<Float>(-0.45, -0.55, 0.70))
         u.light = SIMD4<Float>(L, 0)
-        u.surface = SplatDefaultSurface(surface.kind32)
+        u.surface = CarnetDefaultSurface(surface.kind32)
         var k = Renderer.redrawDryingFactor(density: document.density, magnification: document.magnification)
         if let seconds = dryTime { k *= Renderer.dryingMultiplier(seconds: seconds, paper: surface.texture) }
-        if k != 1 { u.surface = SplatSurfaceDrying(u.surface, k) }
+        if k != 1 { u.surface = CarnetSurfaceDrying(u.surface, k) }
         u.surface.resScale = document.density
         u.paperOrigin = document.paperOrigin * document.density
         u.tool = (t ?? tool).params
         return u
     }
 
-    private func setUniforms(_ enc: MTLComputeCommandEncoder, _ u: SplatUniforms) {
+    private func setUniforms(_ enc: MTLComputeCommandEncoder, _ u: CarnetUniforms) {
         var u = u
-        enc.setBytes(&u, length: MemoryLayout<SplatUniforms>.stride, index: Int(BUF_UNIFORMS))
+        enc.setBytes(&u, length: MemoryLayout<CarnetUniforms>.stride, index: Int(BUF_UNIFORMS))
     }
 
     private func dispatchRect(_ enc: MTLComputeCommandEncoder, _ name: String, width: Int, height: Int) {
@@ -3307,7 +3307,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// kernel offsets its rows by the group's y).
     private func dispatchTileRows(_ enc: MTLComputeCommandEncoder, _ name: String, count: Int) {
         guard count > 0, let p = kernels[name] else { return }
-        let side = Int(SPLAT_TILE_SIZE)
+        let side = Int(CARNET_TILE_SIZE)
         var rows = side
         while rows > 1 && side * rows > p.maxTotalThreadsPerThreadgroup { rows /= 2 }
         enc.setComputePipelineState(p)
@@ -3319,8 +3319,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         guard count > 0, let p = kernels[name] else { return }
         enc.setComputePipelineState(p)
         enc.dispatchThreadgroups(MTLSize(width: count, height: 1, depth: 1),
-                                 threadsPerThreadgroup: MTLSize(width: Int(SPLAT_TILE_SIZE),
-                                                                height: Int(SPLAT_TILE_SIZE), depth: 1))
+                                 threadsPerThreadgroup: MTLSize(width: Int(CARNET_TILE_SIZE),
+                                                                height: Int(CARNET_TILE_SIZE), depth: 1))
     }
 
     // MARK: - Clear / dry
@@ -3357,10 +3357,10 @@ final class Renderer: NSObject, MTKViewDelegate {
         dispatchRect(enc, "k_coarseClear", width: coarseW, height: coarseH)
     }
 
-    /// `inkOnly`: wet paint stays wet (SPLAT_DRY_INK_ONLY).
+    /// `inkOnly`: wet paint stays wet (CARNET_DRY_INK_ONLY).
     private func encodeDryAll(_ enc: MTLComputeCommandEncoder, tiles: [Int], inkOnly: Bool = false) {
         var u = uniforms()
-        u.flags = Int32(inkOnly ? SPLAT_DRY_INK_ONLY : SPLAT_DRY_ALL)
+        u.flags = Int32(inkOnly ? CARNET_DRY_INK_ONLY : CARNET_DRY_ALL)
         setUniforms(enc, u)
         enc.setTexture(base, index: Int(TEX_BASE))
         enc.setTexture(surf, index: Int(TEX_SURF))
@@ -3375,8 +3375,8 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     // MARK: - Tools
 
-    private func toSplat(_ d: Dab) -> SplatDab {
-        var s = SplatDab()
+    private func toCarnet(_ d: Dab) -> CarnetDab {
+        var s = CarnetDab()
         s.pos = d.pos
         s.dir = d.dir
         s.azimuth = d.azimuth
@@ -3413,7 +3413,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             enc.setTexture(brushA, index: Int(TEX_BRUSH_OUT))
             enc.setTexture(brushInkA, index: Int(TEX_BRUSH_INK_OUT))
             enc.setTexture(brushLeadA, index: Int(TEX_BRUSH_LEAD_OUT))
-            dispatchRect(enc, "k_oilBrushLoad", width: Int(SPLAT_BRUSH_RES), height: Int(SPLAT_BRUSH_RES))
+            dispatchRect(enc, "k_oilBrushLoad", width: Int(CARNET_BRUSH_RES), height: Int(CARNET_BRUSH_RES))
             oilStrokeCarriesInk = false
             inkStrokeMixes = false
             spongeCarriesPaint = false
@@ -3458,17 +3458,17 @@ final class Renderer: NSObject, MTKViewDelegate {
                 return inkStrokeMixes
             }
             if !mixing.isEmpty {
-                encodeBrushExchange(mixing, tool: t, mode: Int32(SPLAT_EXCHANGE_INK), enc: enc, now: now)
+                encodeBrushExchange(mixing, tool: t, mode: Int32(CARNET_EXCHANGE_INK), enc: enc, now: now)
             }
 
         case .oil:
-            encodeBrushExchange(seg.dabs, tool: t, mode: Int32(SPLAT_EXCHANGE_OIL), enc: enc, now: now)
+            encodeBrushExchange(seg.dabs, tool: t, mode: Int32(CARNET_EXCHANGE_OIL), enc: enc, now: now)
 
         case .sponge:
             // k_inkDeposit drinks the wet ink under it (U.tool.kind); the
             // exchange then smears wet ink and paint and smudges pencil.
             encodeDabTiles(seg, enc: enc, now: now)
-            encodeBrushExchange(seg.dabs, tool: t, mode: Int32(SPLAT_EXCHANGE_SPONGE), enc: enc, now: now)
+            encodeBrushExchange(seg.dabs, tool: t, mode: Int32(CARNET_EXCHANGE_SPONGE), enc: enc, now: now)
         }
     }
 
@@ -3482,7 +3482,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             let r = grid.contact(d, kind: .oil, radius: t.canvasRadius)
             if r.isEmpty { continue }
             var u = uniforms(tool: t)
-            u.dab = toSplat(d)
+            u.dab = toCarnet(d)
             u.rectOrigin = SIMD2<Int32>(Int32(r.x0), Int32(r.y0))
             u.rectSize = SIMD2<Int32>(Int32(r.width), Int32(r.height))
             setUniforms(enc, u)
@@ -3493,17 +3493,17 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     private func exchangeMode(_ kind: ToolKind) -> Int32 {
         switch kind {
-        case .ink: return Int32(SPLAT_EXCHANGE_INK)
-        case .sponge: return Int32(SPLAT_EXCHANGE_SPONGE)
-        default: return Int32(SPLAT_EXCHANGE_OIL)
+        case .ink: return Int32(CARNET_EXCHANGE_INK)
+        case .sponge: return Int32(CARNET_EXCHANGE_SPONGE)
+        default: return Int32(CARNET_EXCHANGE_OIL)
         }
     }
 
     // Sequential: each dab trades paint (and wet ink) with the result of the last.
     private func encodeBrushExchange(_ dabs: [Dab], tool t: ToolState, mode: Int32,
                                      enc: MTLComputeCommandEncoder, now: Double) {
-        let oilMode = mode == Int32(SPLAT_EXCHANGE_OIL)
-        let spongeMode = mode == Int32(SPLAT_EXCHANGE_SPONGE)
+        let oilMode = mode == Int32(CARNET_EXCHANGE_OIL)
+        let spongeMode = mode == Int32(CARNET_EXCHANGE_SPONGE)
         enc.setTexture(paper, index: Int(TEX_PAPER))
         enc.setTexture(base, index: Int(TEX_BASE))
         enc.setTexture(surf, index: Int(TEX_SURF))
@@ -3516,7 +3516,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         for d in dabs {
             var u = uniforms(tool: t)
             u.flags = mode
-            u.dab = toSplat(d)
+            u.dab = toCarnet(d)
             let r = grid.contact(d, kind: .oil, radius: t.canvasRadius)
             u.rectOrigin = SIMD2<Int32>(Int32(r.x0), Int32(r.y0))
             u.rectSize = SIMD2<Int32>(Int32(max(r.width, 0)), Int32(max(r.height, 0)))
@@ -3528,7 +3528,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             enc.setTexture(brushInkB, index: Int(TEX_BRUSH_INK_OUT))
             enc.setTexture(brushLeadA, index: Int(TEX_BRUSH_LEAD_IN))
             enc.setTexture(brushLeadB, index: Int(TEX_BRUSH_LEAD_OUT))
-            dispatchRect(enc, "k_oilBrush", width: Int(SPLAT_BRUSH_RES), height: Int(SPLAT_BRUSH_RES))
+            dispatchRect(enc, "k_oilBrush", width: Int(CARNET_BRUSH_RES), height: Int(CARNET_BRUSH_RES))
             if !r.isEmpty {
                 dispatchRect(enc, "k_oilCanvas", width: r.width, height: r.height)
                 // The sponge lays paint only where it has picked some up.
@@ -3566,7 +3566,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             enc.setTexture(soluble, index: Int(TEX_SOLUBLE))
         }
 
-        var dabs: [SplatDab] = []
+        var dabs: [CarnetDab] = []
         var bins: [SIMD2<UInt32>] = []
         // Each bit selects one dab for this 16x16 tile. The shader visits
         // set bits from low to high so wet deposition sees earlier dabs.
@@ -3577,7 +3577,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             for d in seg.dabs[start..<min(start + batchSize, seg.dabs.count)] {
                 let bit = UInt32(1) << dabs.count
                 let r = grid.contact(d, kind: t.kind, radius: t.canvasRadius, pencilHardness: t.pencilReach)
-                dabs.append(toSplat(d))
+                dabs.append(toCarnet(d))
                 grid.forEachTile(r) { dabBins.insert(tile: $0, bit: bit) }
                 grid.forEachTile(r, margin: 1) { dirty.insert($0) }
             }
@@ -3663,7 +3663,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// One 4 x 4 threadgroup per listed tile: its coarse ink cells.
     private func dispatchCoarse(_ enc: MTLComputeCommandEncoder, _ name: String, count: Int) {
         guard count > 0, let p = kernels[name] else { return }
-        let side = Int(SPLAT_TILE_SIZE / SPLAT_INK_COARSE)
+        let side = Int(CARNET_TILE_SIZE / CARNET_INK_COARSE)
         enc.setComputePipelineState(p)
         enc.dispatchThreadgroups(MTLSize(width: count, height: 1, depth: 1),
                                  threadsPerThreadgroup: MTLSize(width: side, height: side, depth: 1))
@@ -3678,10 +3678,10 @@ final class Renderer: NSObject, MTKViewDelegate {
         var u = uniforms()
         u.tileCount = Int32(entries.count)
         // Over a backdrop: the marks alone, on white, alpha = cover.
-        if backdrop != nil { u.flags = Int32(SPLAT_COMPOSITE_CLEAR) }
+        if backdrop != nil { u.flags = Int32(CARNET_COMPOSITE_CLEAR) }
         let layers = backdrop == nil ? shownLayers : nil
         if layers != nil {
-            u.flags = Int32(SPLAT_COMPOSITE_VIEW | SPLAT_COMPOSITE_LAYERS)
+            u.flags = Int32(CARNET_COMPOSITE_VIEW | CARNET_COMPOSITE_LAYERS)
             u.layerOpacity = layerOpacity
         }
         setUniforms(enc, u)
@@ -3720,12 +3720,12 @@ final class Renderer: NSObject, MTKViewDelegate {
         if let existing = compute { enc = existing } else { enc = cb.makeComputeCommandEncoder()! }
         var u = uniforms()
         u.tileCount = Int32(grid.count)
-        u.flags = transparent ? Int32(SPLAT_COMPOSITE_CLEAR) : Int32(SPLAT_COMPOSITE_VIEW)
+        u.flags = transparent ? Int32(CARNET_COMPOSITE_CLEAR) : Int32(CARNET_COMPOSITE_VIEW)
         // A layered scrap's picture with its paper is every layer, as
         // shown; transparent, the open layer alone (it is kept so).
         let layers = transparent ? nil : shownLayers
         if layers != nil {
-            u.flags = Int32(SPLAT_COMPOSITE_VIEW | SPLAT_COMPOSITE_LAYERS)
+            u.flags = Int32(CARNET_COMPOSITE_VIEW | CARNET_COMPOSITE_LAYERS)
             u.layerOpacity = layerOpacity
         }
         setUniforms(enc, u)
@@ -3784,14 +3784,14 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         // Exactly the canvas: pixel centres map inside it at this scale.
         // Nothing moving or floating: the other fields stay zero.
-        var du = SplatDisplayUniforms()
+        var du = CarnetDisplayUniforms()
         du.canvasSize = SIMD2<Float>(Float(w), Float(h))
         du.scale = Float(tw) / Float(w)
         re.setRenderPipelineState(pipe)
-        re.setFragmentBytes(&du, length: MemoryLayout<SplatDisplayUniforms>.stride, index: 0)
+        re.setFragmentBytes(&du, length: MemoryLayout<CarnetDisplayUniforms>.stride, index: 0)
         // No piece: the copies' warp is all zero, but f_display reads it.
         var warp = pieceWarp(nil, styled: false)
-        re.setFragmentBytes(&warp, length: MemoryLayout<SplatPieceWarp>.stride, index: 1)
+        re.setFragmentBytes(&warp, length: MemoryLayout<CarnetPieceWarp>.stride, index: 1)
         for i in 0...12 { re.setFragmentTexture(display, index: i) }
         re.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         re.endEncoding()
@@ -3836,7 +3836,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         for (i, t) in tiles.enumerated() { entries[i] = SIMD2<UInt32>(t, 0) }
         var u = uniforms()
         u.tileCount = Int32(tiles.count)
-        u.flags = Int32(SPLAT_COMPOSITE_PAPER)
+        u.flags = Int32(CARNET_COMPOSITE_PAPER)
         setUniforms(enc, u)
         enc.setBuffer(list, offset: 0, index: Int(BUF_TILES))
         enc.setBuffer(wetFlagBuffers[0], offset: 0, index: Int(BUF_WET_FLAGS))
@@ -3939,8 +3939,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         // In a layered scrap the still part is the paper with the layers
         // under the open one (those over it are laid on top as it shows).
         let layers = shownLayers
-        let still = layers == nil ? SPLAT_COMPOSITE_PAPER : SPLAT_COMPOSITE_PAPER | SPLAT_COMPOSITE_LAYERS
-        for (target, flags) in [(paperOnly, still), (marks, SPLAT_COMPOSITE_CLEAR)] {
+        let still = layers == nil ? CARNET_COMPOSITE_PAPER : CARNET_COMPOSITE_PAPER | CARNET_COMPOSITE_LAYERS
+        for (target, flags) in [(paperOnly, still), (marks, CARNET_COMPOSITE_CLEAR)] {
             var u = uniforms()
             u.tileCount = Int32(grid.count)
             u.flags = Int32(flags)
@@ -4102,9 +4102,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     private func bindPiece(_ enc: MTLComputeCommandEncoder, _ p: Piece, at pose: PiecePose? = nil,
                            styled: Bool = false) {
         var P = pieceUniforms(p, at: pose, styled: styled)
-        enc.setBytes(&P, length: MemoryLayout<SplatPieceUniforms>.stride, index: Int(BUF_PIECE))
+        enc.setBytes(&P, length: MemoryLayout<CarnetPieceUniforms>.stride, index: Int(BUF_PIECE))
         var warp = pieceWarp(p, styled: styled)
-        enc.setBytes(&warp, length: MemoryLayout<SplatPieceWarp>.stride, index: Int(BUF_PIECE_WARP))
+        enc.setBytes(&warp, length: MemoryLayout<CarnetPieceWarp>.stride, index: Int(BUF_PIECE_WARP))
         let empty = emptyPiece ?? p.base
         enc.setTexture(p.base, index: Int(TEX_PIECE_BASE))
         enc.setTexture(p.surf ?? empty, index: Int(TEX_PIECE_SURF))
@@ -4164,7 +4164,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// A pasted image's pixels become its piece.
     private func encodePieceImage(_ enc: MTLComputeCommandEncoder, piece p: Piece, image: MTLTexture) {
         var P = pieceUniforms(p)
-        enc.setBytes(&P, length: MemoryLayout<SplatPieceUniforms>.stride, index: Int(BUF_PIECE))
+        enc.setBytes(&P, length: MemoryLayout<CarnetPieceUniforms>.stride, index: Int(BUF_PIECE))
         enc.setTexture(image, index: Int(TEX_PIECE_IMAGE))
         enc.setTexture(p.base, index: Int(TEX_PIECE_BASE))
         dispatchRect(enc, "k_pieceFromImage", width: Int(p.size.x), height: Int(p.size.y))
@@ -4265,7 +4265,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         // Canvas pixels to face pixels, turned back by the stamp's turn.
         let k = s.side / Float(face.width)
         let c = cos(s.rotation), sn = sin(s.rotation)
-        var S = SplatStampUniforms()
+        var S = CarnetStampUniforms()
         S.center = s.center
         S.axisX = SIMD2<Float>(c, sn) / k
         S.axisY = SIMD2<Float>(-sn, c) / k
@@ -4281,7 +4281,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         S.seed = s.seed
         S.refScale = s.refScale
         S.faceScale = Float(face.width) / (s.side / s.refScale)
-        enc.setBytes(&S, length: MemoryLayout<SplatStampUniforms>.stride, index: Int(BUF_STAMP))
+        enc.setBytes(&S, length: MemoryLayout<CarnetStampUniforms>.stride, index: Int(BUF_STAMP))
         enc.setTexture(face, index: Int(TEX_STAMP_FACE))
         enc.setTexture(paper, index: Int(TEX_PAPER))
         enc.setTexture(stain, index: Int(TEX_STAIN))

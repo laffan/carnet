@@ -19,9 +19,9 @@ void check(bool passes, const char* message)
     if (!passes) ++failures;
 }
 
-SplatDab contact(float x, float y, float pressure, float seed)
+CarnetDab contact(float x, float y, float pressure, float seed)
 {
-    SplatDab d{};
+    CarnetDab d{};
     d.pos = {x, y};
     d.dir = {1, 0};
     d.azimuth = {0, 1};
@@ -32,9 +32,9 @@ SplatDab contact(float x, float y, float pressure, float seed)
     return d;
 }
 
-std::vector<SplatDab> line(float x0, float x1, float y, float step, float pressure, float seed)
+std::vector<CarnetDab> line(float x0, float x1, float y, float step, float pressure, float seed)
 {
-    std::vector<SplatDab> dabs;
+    std::vector<CarnetDab> dabs;
     float travel = 0;
     for (float x = x0; x <= x1; x += step) {
         auto d = contact(x, y, pressure, seed);
@@ -64,28 +64,28 @@ void save(const Engine& e, const std::string& dir, const char* name)
 // Pencil, dried ink and dried oil side by side in the left half.
 void drawMarks(Engine& e)
 {
-    e.U.tool.kind = SPLAT_TOOL_PENCIL;
+    e.U.tool.kind = CARNET_TOOL_PENCIL;
     e.U.tool.radius = 4;
     e.U.tool.load = 1;
-    e.U.tool.color = splat::f4(.05f, .05f, .06f, 1);
+    e.U.tool.color = carnet::f4(.05f, .05f, .06f, 1);
     for (int y = 24; y <= 48; y += 4) e.pencil(line(20, 120, float(y), 2.5f, .8f, .31f));
-    e.U.tool.kind = SPLAT_TOOL_INK;
+    e.U.tool.kind = CARNET_TOOL_INK;
     e.U.tool.radius = 9;
     e.U.tool.load = .9f;
     e.U.tool.water = .2f;
     e.U.tool.presence = .5f;
-    e.U.tool.color = splat::f4(.6f, .05f, .03f, 1);
+    e.U.tool.color = carnet::f4(.6f, .05f, .03f, 1);
     for (int y = 64; y <= 88; y += 8) {
         e.beginInkStroke(0);
         e.inkDeposit(line(20, 120, float(y), 4, .9f, .47f));
     }
     for (int i = 0; i < 30; ++i) e.inkSimStep(1.0f / 60);
-    e.U.tool.kind = SPLAT_TOOL_OIL;
+    e.U.tool.kind = CARNET_TOOL_OIL;
     e.U.tool.radius = 10;
     e.U.tool.load = 1;
     e.U.tool.bristles = 30;
     e.U.tool.paintDensity = .5f;
-    e.U.tool.color = splat::f4(.05f, .15f, .6f, 1);
+    e.U.tool.color = carnet::f4(.05f, .15f, .6f, 1);
     auto stroke = line(20, 120, 112, 1.2f, .9f, .53f);
     e.oilBrushLoad(stroke[0], 1);
     for (auto& d : stroke) e.oilDab(d);
@@ -139,7 +139,7 @@ double darkness(const std::vector<uint8_t>& rgb, int W, int x0, int y0, int w, i
 void liftAndPutBack(const std::string& dir)
 {
     Engine e;
-    e.init(320, 140, SPLAT_SURFACE_WATERCOLOR, 264.0f / 25.4f);
+    e.init(320, 140, CARNET_SURFACE_WATERCOLOR, 264.0f / 25.4f);
     drawMarks(e);
     save(e, dir, "place_before");
     std::vector<uint8_t> before, lifted, back;
@@ -159,7 +159,7 @@ void liftAndPutBack(const std::string& dir)
     check(std::abs(left - paper) < 1.0, "lifting leaves bare paper inside the outline");
 
     // Put back where it was: the drawing is as it was.
-    Engine::pieceMapping(piece, splat::f2(10 + 60.0f, 10 + 60.0f), 1, 0);
+    Engine::pieceMapping(piece, carnet::f2(10 + 60.0f, 10 + 60.0f), 1, 0);
     e.placePiece(piece);
     e.composite(back);
     save(e, dir, "place_back");
@@ -175,7 +175,7 @@ void liftAndPutBack(const std::string& dir)
 void liftAndMove(const std::string& dir)
 {
     Engine e;
-    e.init(320, 140, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
+    e.init(320, 140, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
     drawMarks(e);
     std::vector<uint8_t> before, after;
     e.composite(before);
@@ -183,7 +183,7 @@ void liftAndMove(const std::string& dir)
     // Wide enough that the outline passes round the ink's spread edges.
     Tex4 mask = boxMask(140, 130);
     e.liftPiece(mask, 2, 5, piece);
-    Engine::pieceMapping(piece, splat::f2(2 + 70.0f + 170, 5 + 65.0f), 1, 0);
+    Engine::pieceMapping(piece, carnet::f2(2 + 70.0f + 170, 5 + 65.0f), 1, 0);
     e.placePiece(piece);
     e.composite(after);
     save(e, dir, "place_moved");
@@ -197,7 +197,7 @@ void liftAndMove(const std::string& dir)
 
     // Turned a quarter and halved: covers about a quarter of the area.
     Engine f;
-    f.init(320, 140, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
+    f.init(320, 140, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
     drawMarks(f);
     std::vector<uint8_t> a0, a1;
     f.composite(a0);
@@ -205,7 +205,7 @@ void liftAndMove(const std::string& dir)
     Engine::PieceTex p2;
     Tex4 square = boxMask(120, 120);
     f.liftPiece(square, 12, 10, p2);
-    Engine::pieceMapping(p2, splat::f2(240, 70), 0.5f, 1.5707963f);
+    Engine::pieceMapping(p2, carnet::f2(240, 70), 0.5f, 1.5707963f);
     f.placePiece(p2);
     f.composite(a1);
     save(f, dir, "place_turned");
@@ -233,13 +233,13 @@ void liftAndMove(const std::string& dir)
 void overOtherMarks(const std::string& dir)
 {
     Engine e;
-    e.init(320, 140, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
+    e.init(320, 140, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
     drawMarks(e);
     // A pencil band where the oil will land.
-    e.U.tool.kind = SPLAT_TOOL_PENCIL;
+    e.U.tool.kind = CARNET_TOOL_PENCIL;
     e.U.tool.radius = 4;
     e.U.tool.load = 1;
-    e.U.tool.color = splat::f4(.05f, .05f, .06f, 1);
+    e.U.tool.color = carnet::f4(.05f, .05f, .06f, 1);
     for (int y = 100; y <= 124; y += 4) e.pencil(line(190, 300, float(y), 2.5f, .8f, .71f));
     e.dryAll();
     std::vector<uint8_t> before, after;
@@ -248,7 +248,7 @@ void overOtherMarks(const std::string& dir)
     Engine::PieceTex piece;
     Tex4 mask = boxMask(116, 30);
     e.liftPiece(mask, 12, 97, piece);
-    Engine::pieceMapping(piece, splat::f2(12 + 58.0f + 175, 97 + 15.0f), 1, 0);
+    Engine::pieceMapping(piece, carnet::f2(12 + 58.0f + 175, 97 + 15.0f), 1, 0);
     e.placePiece(piece);
     e.composite(after);
     save(e, dir, "place_over");
@@ -270,7 +270,7 @@ void overOtherMarks(const std::string& dir)
 void pastedImage(const std::string& dir)
 {
     Engine e;
-    e.init(320, 140, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
+    e.init(320, 140, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
     drawMarks(e);
     std::vector<uint8_t> before, after;
     e.composite(before);
@@ -278,10 +278,10 @@ void pastedImage(const std::string& dir)
     Tex4 img;
     img.init(40, 40);
     for (int y = 0; y < 40; ++y)
-        for (int x = 0; x < 20; ++x) img.write(splat::f4(.9f, .1f, .1f, 1.0f), x, y);
+        for (int x = 0; x < 20; ++x) img.write(carnet::f4(.9f, .1f, .1f, 1.0f), x, y);
     Engine::PieceTex piece;
     e.pieceFromImage(img, piece);
-    Engine::pieceMapping(piece, splat::f2(70, 36), 2, 0);   // 80 x 80 over the pencil
+    Engine::pieceMapping(piece, carnet::f2(70, 36), 2, 0);   // 80 x 80 over the pencil
     e.placePiece(piece);
     e.composite(after);
     save(e, dir, "place_image");
@@ -295,7 +295,7 @@ void pastedImage(const std::string& dir)
 void emptyOutline()
 {
     Engine e;
-    e.init(320, 140, SPLAT_SURFACE_WATERCOLOR, 264.0f / 25.4f);
+    e.init(320, 140, CARNET_SURFACE_WATERCOLOR, 264.0f / 25.4f);
     drawMarks(e);
     Engine::PieceTex piece;
     Tex4 mask = boxMask(60, 60);
@@ -308,16 +308,16 @@ void emptyOutline()
 void liftAndCopy(const std::string& dir)
 {
     Engine e;
-    e.init(320, 140, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
+    e.init(320, 140, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
     drawMarks(e);
     std::vector<uint8_t> before, after;
     e.composite(before);
     Engine::PieceTex piece;
     Tex4 mask = boxMask(140, 130);
     e.liftPiece(mask, 2, 5, piece);
-    Engine::pieceMapping(piece, splat::f2(2 + 70.0f, 5 + 65.0f), 1, 0);
+    Engine::pieceMapping(piece, carnet::f2(2 + 70.0f, 5 + 65.0f), 1, 0);
     e.placePiece(piece);
-    Engine::pieceMapping(piece, splat::f2(2 + 70.0f + 170, 5 + 65.0f), 1, 0);
+    Engine::pieceMapping(piece, carnet::f2(2 + 70.0f + 170, 5 + 65.0f), 1, 0);
     e.placePiece(piece);
     e.composite(after);
     save(e, dir, "place_copied");
@@ -336,7 +336,7 @@ void colourAndRepeat(const std::string& dir)
     // A full turn of the hue folds the piece into paint and changes
     // nothing that shows.
     Engine e;
-    e.init(320, 140, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
+    e.init(320, 140, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
     drawMarks(e);
     std::vector<uint8_t> before, after;
     e.composite(before);
@@ -344,7 +344,7 @@ void colourAndRepeat(const std::string& dir)
     Tex4 mask = boxMask(140, 130);
     e.liftPiece(mask, 2, 5, piece);
     piece.P.hue = 1.0f;
-    Engine::pieceMapping(piece, splat::f2(2 + 70.0f + 170, 5 + 65.0f), 1, 0);
+    Engine::pieceMapping(piece, carnet::f2(2 + 70.0f + 170, 5 + 65.0f), 1, 0);
     e.placePiece(piece);
     e.composite(after);
     save(e, dir, "transform_folded");
@@ -354,12 +354,12 @@ void colourAndRepeat(const std::string& dir)
 
     // A third of a turn: the red ink goes green-ish, the blue oil red-ish.
     Engine f;
-    f.init(320, 140, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
+    f.init(320, 140, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
     drawMarks(f);
     Engine::PieceTex p2;
     f.liftPiece(mask, 2, 5, p2);
     p2.P.hue = 1.0f / 3.0f;
-    Engine::pieceMapping(p2, splat::f2(2 + 70.0f + 170, 5 + 65.0f), 1, 0);
+    Engine::pieceMapping(p2, carnet::f2(2 + 70.0f + 170, 5 + 65.0f), 1, 0);
     f.placePiece(p2);
     std::vector<uint8_t> turned;
     f.composite(turned);
@@ -370,26 +370,26 @@ void colourAndRepeat(const std::string& dir)
 
     // Tinted fully gold: the ink's middle tones take the tint.
     Engine g;
-    g.init(320, 140, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
+    g.init(320, 140, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
     drawMarks(g);
     Engine::PieceTex p3;
     g.liftPiece(mask, 2, 5, p3);
-    p3.P.tint = splat::f4(1.0f, 0.75f, 0.1f, 1.0f);
-    Engine::pieceMapping(p3, splat::f2(2 + 70.0f + 170, 5 + 65.0f), 1, 0);
+    p3.P.tint = carnet::f4(1.0f, 0.75f, 0.1f, 1.0f);
+    Engine::pieceMapping(p3, carnet::f2(2 + 70.0f + 170, 5 + 65.0f), 1, 0);
     g.placePiece(p3);
     save(g, dir, "transform_tint");
 
     // Repeated: three columns, two rows, a sixth of the piece apart.
     Engine h;
-    h.init(320, 140, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
+    h.init(320, 140, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
     drawMarks(h);
     Engine::PieceTex p4;
     h.liftPiece(mask, 2, 5, p4);
     float k = 0.3f;
-    p4.P.stepX = splat::f2(p4.P.size.x * (1.0f + 1.0f / 6.0f), 0.0f);
-    p4.P.stepY = splat::f2(0.0f, p4.P.size.y * (1.0f + 1.0f / 6.0f));
+    p4.P.stepX = carnet::f2(p4.P.size.x * (1.0f + 1.0f / 6.0f), 0.0f);
+    p4.P.stepY = carnet::f2(0.0f, p4.P.size.y * (1.0f + 1.0f / 6.0f));
     p4.P.grid = int4{0, 0, 2, 1};
-    Engine::pieceMapping(p4, splat::f2(180, 35), k, 0);
+    Engine::pieceMapping(p4, carnet::f2(180, 35), k, 0);
     h.placePiece(p4);
     std::vector<uint8_t> grid;
     h.composite(grid);
@@ -406,21 +406,21 @@ void colourAndRepeat(const std::string& dir)
     // over the earlier, just as placing the piece twice in turn would.
     auto overlapped = [&](bool asGrid, std::vector<uint8_t>& out) {
         Engine e;
-        e.init(320, 140, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
+        e.init(320, 140, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
         drawMarks(e);
         Engine::PieceTex p;
         e.liftPiece(mask, 2, 5, p);
         float2 pitch = p.P.size * 0.6f;
         if (asGrid) {
-            p.P.stepX = splat::f2(pitch.x, 0.0f);
-            p.P.stepY = splat::f2(0.0f, pitch.y);
+            p.P.stepX = carnet::f2(pitch.x, 0.0f);
+            p.P.stepY = carnet::f2(0.0f, pitch.y);
             p.P.grid = int4{0, 0, 1, 0};
-            Engine::pieceMapping(p, splat::f2(200, 70), 1, 0);
+            Engine::pieceMapping(p, carnet::f2(200, 70), 1, 0);
             e.placePiece(p);
         } else {
-            Engine::pieceMapping(p, splat::f2(200, 70), 1, 0);
+            Engine::pieceMapping(p, carnet::f2(200, 70), 1, 0);
             e.placePiece(p);
-            Engine::pieceMapping(p, splat::f2(200 + pitch.x, 70), 1, 0);
+            Engine::pieceMapping(p, carnet::f2(200 + pitch.x, 70), 1, 0);
             e.placePiece(p);
         }
         e.composite(out);
@@ -438,26 +438,26 @@ void colourAndRepeat(const std::string& dir)
     // where each copy should land, row by row.
     auto reshaped = [&](bool asGrid, std::vector<uint8_t>& out) {
         Engine e;
-        e.init(360, 260, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
+        e.init(360, 260, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
         drawMarks(e);
         Engine::PieceTex p;
         e.liftPiece(mask, 2, 5, p);
-        float2 sx = splat::f2(p.P.size.x * 1.1f, p.P.size.y * 0.25f);
-        float2 sy = splat::f2(-p.P.size.x * 0.3f, p.P.size.y * 1.05f);
-        float2 pushed = splat::f2(17.0f, -9.0f);
-        float2 at = splat::f2(150, 50);
+        float2 sx = carnet::f2(p.P.size.x * 1.1f, p.P.size.y * 0.25f);
+        float2 sy = carnet::f2(-p.P.size.x * 0.3f, p.P.size.y * 1.05f);
+        float2 pushed = carnet::f2(17.0f, -9.0f);
+        float2 at = carnet::f2(150, 50);
         if (asGrid) {
             p.P.stepX = sx;
             p.P.stepY = sy;
             p.P.grid = int4{0, 0, 1, 1};
             p.W.offset[3] = pushed;
-            p.P.warp = splat::length(pushed);
+            p.P.warp = carnet::length(pushed);
             Engine::pieceMapping(p, at, 1, 0);
             e.placePiece(p);
         } else {
             for (int j = 0; j <= 1; ++j)
                 for (int i = 0; i <= 1; ++i) {
-                    float2 shift = sx * float(i) + sy * float(j) + (i == 1 && j == 1 ? pushed : splat::f2(0, 0));
+                    float2 shift = sx * float(i) + sy * float(j) + (i == 1 && j == 1 ? pushed : carnet::f2(0, 0));
                     Engine::pieceMapping(p, at + shift, 1, 0);
                     e.placePiece(p);
                 }
@@ -480,25 +480,25 @@ void colourAndRepeat(const std::string& dir)
     // and tinted the same.
     float jitterCode = float(12345 * 4 + 3);
     const float jitterScale = 0.2f;
-    float4 tints[3] = {splat::f4(0.9f, 0.2f, 0.1f, 1.0f), splat::f4(0.1f, 0.5f, 0.9f, 1.0f),
-                       splat::f4(0.2f, 0.8f, 0.3f, 0.6f)};
+    float4 tints[3] = {carnet::f4(0.9f, 0.2f, 0.1f, 1.0f), carnet::f4(0.1f, 0.5f, 0.9f, 1.0f),
+                       carnet::f4(0.2f, 0.8f, 0.3f, 0.6f)};
     int picks[4];
     auto jittered = [&](bool asGrid, std::vector<uint8_t>& out) {
         Engine e;
-        e.init(440, 420, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
+        e.init(440, 420, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
         drawMarks(e);
         Engine::PieceTex p;
         e.liftPiece(mask, 2, 5, p);
-        float2 sx = splat::f2(p.P.size.x * 1.45f, 0.0f);
-        float2 sy = splat::f2(0.0f, p.P.size.y * 1.45f);
-        float2 at = splat::f2(120, 110);
-        float2 pivot = p.P.size * 0.5f + splat::f2(p.P.size.x * 0.3f, -p.P.size.y * 0.2f);
+        float2 sx = carnet::f2(p.P.size.x * 1.45f, 0.0f);
+        float2 sy = carnet::f2(0.0f, p.P.size.y * 1.45f);
+        float2 at = carnet::f2(120, 110);
+        float2 pivot = p.P.size * 0.5f + carnet::f2(p.P.size.x * 0.3f, -p.P.size.y * 0.2f);
         if (asGrid) {
             p.P.stepX = sx;
             p.P.stepY = sy;
             p.P.grid = int4{0, 0, 1, 1};
             p.P.jitter = jitterCode;
-            p.P.jitterReach = splat::length(p.P.size) * (1.0f + jitterScale);
+            p.P.jitterReach = carnet::length(p.P.size) * (1.0f + jitterScale);
             p.W.pivot = pivot;
             p.W.scale = jitterScale;
             p.W.tintCount = 3;
@@ -508,12 +508,12 @@ void colourAndRepeat(const std::string& dir)
         } else {
             for (int j = 0; j <= 1; ++j)
                 for (int i = 0; i <= 1; ++i) {
-                    float3 jit = splat::pieceCopyJitter(i, j, jitterCode, jitterScale);
+                    float3 jit = carnet::pieceCopyJitter(i, j, jitterCode, jitterScale);
                     // Turned and sized about the pivot: the piece's middle
                     // goes where the turn takes it.
                     float2 v = pivot - p.P.size * 0.5f;
-                    float2 turned = splat::f2(jit.x * v.x - jit.y * v.y, jit.y * v.x + jit.x * v.y) * jit.z;
-                    int t = splat::pieceCopyTint(i, j, jitterCode, 3);
+                    float2 turned = carnet::f2(jit.x * v.x - jit.y * v.y, jit.y * v.x + jit.x * v.y) * jit.z;
+                    int t = carnet::pieceCopyTint(i, j, jitterCode, 3);
                     picks[j * 2 + i] = t;
                     p.P.tint = tints[t];
                     Engine::pieceMapping(p, at + sx * float(i) + sy * float(j) + v - turned, jit.z,
@@ -529,7 +529,7 @@ void colourAndRepeat(const std::string& dir)
     jittered(true, jitGrid);
     jittered(false, jitInTurn);
     Diff jd = diff(jitGrid, 440, 0, 0, jitInTurn, 440, 0, 0, 440, 420);
-    float3 j00 = splat::pieceCopyJitter(0, 0, jitterCode, jitterScale), j11 = splat::pieceCopyJitter(1, 1, jitterCode, jitterScale);
+    float3 j00 = carnet::pieceCopyJitter(0, 0, jitterCode, jitterScale), j11 = carnet::pieceCopyJitter(1, 1, jitterCode, jitterScale);
     std::printf("turned and sized copies: (0,0) %.0f deg x%.3f, (1,1) %.0f deg x%.3f; tints %d %d %d %d; against placing four times: mean %.3f, worst %.0f levels\n",
                 std::atan2(j00.y, j00.x) * 57.2958f, j00.z, std::atan2(j11.y, j11.x) * 57.2958f, j11.z,
                 picks[0], picks[1], picks[2], picks[3], jd.mean, jd.worst);
@@ -543,8 +543,8 @@ void colourAndRepeat(const std::string& dir)
     bool inside = true;
     for (float a : {0.02f, 0.2f, 0.5f, 0.9f, 2.0f})
         for (int k = 0; k < 64; ++k) {
-            float z = splat::pieceCopyJitter(k % 8, k / 8, float(777 * 4 + 2), a).z;
-            if (std::abs(z - 1.0f) > std::min(a, splat::PIECE_JITTER_SCALE_MAX) + 1e-4f || z <= 0.0f) inside = false;
+            float z = carnet::pieceCopyJitter(k % 8, k / 8, float(777 * 4 + 2), a).z;
+            if (std::abs(z - 1.0f) > std::min(a, carnet::PIECE_JITTER_SCALE_MAX) + 1e-4f || z <= 0.0f) inside = false;
         }
     check(inside, "a copy's size stays within the Scale amount, and above zero");
 }
@@ -553,7 +553,7 @@ void colourAndRepeat(const std::string& dir)
 // One stroke of wet oil paint in `color` along y, from x0 to x1.
 void wetOil(Engine& e, float x0, float x1, float y, float4 color)
 {
-    e.U.tool.kind = SPLAT_TOOL_OIL;
+    e.U.tool.kind = CARNET_TOOL_OIL;
     e.U.tool.radius = 10;
     e.U.tool.load = 1;
     e.U.tool.bristles = 30;
@@ -578,19 +578,19 @@ double sumOil(const Engine& e, int x0, int y0, int w, int h)
 // still dries. Older drawings (wetPaint false) dry it as before.
 void wetPaintStaysWet(const std::string& dir)
 {
-    const float4 blue = splat::f4(.05f, .15f, .6f, 1), yellow = splat::f4(.9f, .75f, .05f, 1);
+    const float4 blue = carnet::f4(.05f, .15f, .6f, 1), yellow = carnet::f4(.9f, .75f, .05f, 1);
     Tex4 mask = boxMask(130, 40);
     auto setup = [&](Engine& e) {
-        e.init(320, 140, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
+        e.init(320, 140, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
         wetOil(e, 20, 120, 30, blue);
         wetOil(e, 180, 300, 100, yellow);
         // Wet ink as well, which still dries.
-        e.U.tool.kind = SPLAT_TOOL_INK;
+        e.U.tool.kind = CARNET_TOOL_INK;
         e.U.tool.radius = 9;
         e.U.tool.load = .9f;
         e.U.tool.water = .2f;
         e.U.tool.presence = .5f;
-        e.U.tool.color = splat::f4(.6f, .05f, .03f, 1);
+        e.U.tool.color = carnet::f4(.6f, .05f, .03f, 1);
         e.beginInkStroke(0);
         e.inkDeposit(line(20, 120, 75, 4, .9f, .47f));
     };
@@ -616,7 +616,7 @@ void wetPaintStaysWet(const std::string& dir)
     check(inkLeft == 0.0, "the ink dried");
 
     // Moved onto bare paper below the yellow: looks as it did, still wet.
-    Engine::pieceMapping(piece, splat::f2(5 + 65.0f + 170, 10 + 20.0f + 0), 1, 0);
+    Engine::pieceMapping(piece, carnet::f2(5 + 65.0f + 170, 10 + 20.0f + 0), 1, 0);
     {
         Engine m = e;
         m.placePiece(piece, true);
@@ -638,19 +638,19 @@ void wetPaintStaysWet(const std::string& dir)
         check(sumOil(m, 180, 15, 120, 30) > 0.9 * pieceOil, "placed, it is still wet");
         // A sponge still works it.
         double still = sumOil(m, 180, 15, 120, 30);
-        std::vector<SplatDab> path;
+        std::vector<CarnetDab> path;
         for (float x = 190; x <= 290; x += 3) {
             auto d2 = contact(x, 30, .8f, .2f);
             d2.ds = 3; d2.dt = 1.0f / 120; d2.speed = 360; d2.reservoir = 1;
             path.push_back(d2);
         }
-        m.U.tool.kind = SPLAT_TOOL_SPONGE;
+        m.U.tool.kind = CARNET_TOOL_SPONGE;
         m.U.tool.radius = 12;
         m.U.tool.load = .8f;
-        m.oilBrushLoad(path[0], m.U.tool.load, SPLAT_EXCHANGE_SPONGE);
+        m.oilBrushLoad(path[0], m.U.tool.load, CARNET_EXCHANGE_SPONGE);
         std::vector<float> was(m.oil.d.size());
         for (size_t i = 0; i < was.size(); ++i) was[i] = m.oil.d[i].w;
-        for (auto& d2 : path) m.brushDab(d2, SPLAT_EXCHANGE_SPONGE);
+        for (auto& d2 : path) m.brushDab(d2, CARNET_EXCHANGE_SPONGE);
         double moved2 = 0;
         for (size_t i = 0; i < was.size(); ++i) moved2 += std::abs(m.oil.d[i].w - was[i]);
         std::printf("sponge over the placed paint: %.1f volume moved (of %.1f)\n", moved2, still);
@@ -661,7 +661,7 @@ void wetPaintStaysWet(const std::string& dir)
     {
         Engine m = e;
         Engine::PieceTex p = piece;
-        Engine::pieceMapping(p, splat::f2(5 + 65.0f + 170, 100), 1, 0);
+        Engine::pieceMapping(p, carnet::f2(5 + 65.0f + 170, 100), 1, 0);
         double under = sumOil(m, 190, 95, 100, 10);
         m.placePiece(p, true);
         save(m, dir, "wet_oil_mixed");
@@ -684,7 +684,7 @@ void wetPaintStaysWet(const std::string& dir)
         check(c.w > 0.1f && c.x > c.z && c.x > c.y, "Hue recolours the wet paint and leaves it wet");
         Engine t = e;
         Engine::PieceTex q = piece;
-        q.P.tint = splat::f4(1.0f, 0.75f, 0.1f, 1.0f);
+        q.P.tint = carnet::f4(1.0f, 0.75f, 0.1f, 1.0f);
         t.placePiece(q, true);
         float4 g = t.oil.read(240, 30);
         check(g.w > 0.1f && g.x > g.z, "Tint recolours the wet paint and leaves it wet");
@@ -696,7 +696,7 @@ void wetPaintStaysWet(const std::string& dir)
         setup(o);
         Engine::PieceTex p;
         o.liftPiece(mask, 5, 10, p);
-        Engine::pieceMapping(p, splat::f2(5 + 65.0f + 170, 30), 1, 0);
+        Engine::pieceMapping(p, carnet::f2(5 + 65.0f + 170, 30), 1, 0);
         o.placePiece(p);
         check(sumOil(o, 0, 0, o.W, o.H) == 0.0, "older drawings: a cut dries the paint, as before");
     }

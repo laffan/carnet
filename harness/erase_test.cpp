@@ -18,9 +18,9 @@ void check(bool passes, const char* message)
     if (!passes) ++failures;
 }
 
-SplatDab contact(float x, float y, float pressure)
+CarnetDab contact(float x, float y, float pressure)
 {
-    SplatDab d{};
+    CarnetDab d{};
     d.pos = {x, y};
     d.dir = {1, 0};
     d.azimuth = {0, 1};
@@ -33,9 +33,9 @@ SplatDab contact(float x, float y, float pressure)
 
 // A horizontal stroke; `pressure(t)` over t = 0..1 along it.
 template <class P>
-std::vector<SplatDab> line(float x0, float x1, float y, float step, P pressure, float seed = 0.271f)
+std::vector<CarnetDab> line(float x0, float x1, float y, float step, P pressure, float seed = 0.271f)
 {
-    std::vector<SplatDab> dabs;
+    std::vector<CarnetDab> dabs;
     float travel = 0;
     for (float x = x0; x <= x1; x += step) {
         auto d = contact(x, y, pressure((x - x0) / std::max(x1 - x0, 1.0f)));
@@ -86,8 +86,8 @@ Stats stats(const Engine& e, int x0, int x1, int y0, int y1, F value)
 void pencil(const std::string& dir)
 {
     Engine e;
-    e.init(320, 120, SPLAT_SURFACE_WATERCOLOR, 264.0f / 25.4f);
-    e.U.tool.kind = SPLAT_TOOL_PENCIL;
+    e.init(320, 120, CARNET_SURFACE_WATERCOLOR, 264.0f / 25.4f);
+    e.U.tool.kind = CARNET_TOOL_PENCIL;
     e.U.tool.radius = 5;
     e.U.tool.load = 1;
     for (int y = 20; y <= 100; y += 4) e.pencil(line(16, 304, float(y), 2.6f, [](float) { return .8f; }));
@@ -116,13 +116,13 @@ void pencil(const std::string& dir)
 void ink(const std::string& dir)
 {
     Engine e;
-    e.init(320, 160, SPLAT_SURFACE_WATERCOLOR, 264.0f / 25.4f);
-    e.U.tool.kind = SPLAT_TOOL_INK;
+    e.init(320, 160, CARNET_SURFACE_WATERCOLOR, 264.0f / 25.4f);
+    e.U.tool.kind = CARNET_TOOL_INK;
     e.U.tool.radius = 12;
     e.U.tool.load = .9f;
     e.U.tool.water = 0;
     e.U.tool.presence = .5f;
-    e.U.tool.color = splat::f4(.004f, .004f, .005f, 1);
+    e.U.tool.color = carnet::f4(.004f, .004f, .005f, 1);
     for (int y = 20; y <= 64; y += 8) {
         e.beginInkStroke(0);
         e.inkDeposit(line(16, 304, float(y), 4, [](float) { return .9f; }));
@@ -165,8 +165,8 @@ void ink(const std::string& dir)
 void oil(const std::string& dir)
 {
     Engine e;
-    e.init(320, 160, SPLAT_SURFACE_WATERCOLOR, 264.0f / 25.4f);
-    e.U.tool.kind = SPLAT_TOOL_OIL;
+    e.init(320, 160, CARNET_SURFACE_WATERCOLOR, 264.0f / 25.4f);
+    e.U.tool.kind = CARNET_TOOL_OIL;
     e.U.tool.radius = 14;
     e.U.tool.load = 1;
     e.U.tool.bristles = 30;
@@ -177,13 +177,13 @@ void oil(const std::string& dir)
         e.oilBrushLoad(stroke[0], 1);
         for (auto& d : stroke) e.oilDab(d);
     };
-    for (float y : {28.0f, 46.0f}) paint(y, splat::f4(.04f, .12f, .55f, 1));
+    for (float y : {28.0f, 46.0f}) paint(y, carnet::f4(.04f, .12f, .55f, 1));
     e.dryAll();
-    for (float y : {104.0f, 122.0f}) paint(y, splat::f4(.65f, .08f, .04f, 1));
+    for (float y : {104.0f, 122.0f}) paint(y, carnet::f4(.65f, .08f, .04f, 1));
     save(e, dir, "oil_before");
     auto cover = [&](int x, int y) {
         float4 b = e.base.read(x, y), o = e.oil.read(x, y);
-        return double((1.0f - b.w) + splat::oilCoverage(o.w) * b.w);
+        return double((1.0f - b.w) + carnet::oilCoverage(o.w) * b.w);
     };
     Stats dry0 = stats(e, 60, 280, 32, 42, cover), wet0 = stats(e, 60, 280, 108, 118, cover);
     double vol0 = stats(e, 60, 280, 108, 118, [&](int x, int y) { return double(e.oil.read(x, y).w); }).mean;

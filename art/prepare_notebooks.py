@@ -12,8 +12,8 @@ proportions and only the plain leather in between stretches
 
 This script crops each picture, measures where those parts are, writes
 
-  Splat/Assets.xcassets/Notebook/notebook-<shape>.imageset       the cover
-  Splat/Assets.xcassets/Notebook/notebook-<shape>-band.imageset  the band alone
+  Carnet/Assets.xcassets/Notebook/notebook-<shape>.imageset       the cover
+  Carnet/Assets.xcassets/Notebook/notebook-<shape>-band.imageset  the band alone
 
 and rewrites the generated block of measurements in DocumentBrowser.swift.
 The band is drawn again on top of a decorated cover, so paint goes under it.
@@ -24,8 +24,8 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
-ASSETS = os.path.join(ROOT, "Splat", "Assets.xcassets", "Notebook")
-SWIFT = os.path.join(ROOT, "Splat", "App", "DocumentBrowser.swift")
+ASSETS = os.path.join(ROOT, "Carnet", "Assets.xcassets", "Notebook")
+SWIFT = os.path.join(ROOT, "Carnet", "App", "DocumentBrowser.swift")
 SHAPES = ["square", "landscape", "portrait"]
 
 

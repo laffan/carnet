@@ -16,8 +16,8 @@
 // merged image with transparency, which programs that don't read layers
 // show.
 
-#ifndef SPLAT_PSD_CODEC_H
-#define SPLAT_PSD_CODEC_H
+#ifndef CARNET_PSD_CODEC_H
+#define CARNET_PSD_CODEC_H
 
 #include <stddef.h>
 #include <stdint.h>

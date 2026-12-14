@@ -500,7 +500,7 @@ final class CanvasViewController: UIViewController {
             center.addObserver(self, selector: #selector(appWillPause), name: name, object: nil)
         }
         // Photoshop files sent from other apps, including one that
-        // launched Splat.
+        // launched Carnet.
         center.addObserver(self, selector: #selector(incomingFileArrived), name: IncomingFiles.arrived, object: nil)
         DispatchQueue.main.async { [weak self] in self?.incomingFileArrived() }
     }
@@ -4502,7 +4502,7 @@ final class CanvasViewController: UIViewController {
         // of opening it.
         if presentedViewController != nil { dismiss(animated: false) }
         guard let copy = item.copy else {
-            showMessage("Could not import", "Splat could not read “\(shown)”."
+            showMessage("Could not import", "Carnet could not read “\(shown)”."
                         + (item.failure.map { " \($0)" } ?? ""))
             incomingFileArrived()
             return
@@ -4510,14 +4510,14 @@ final class CanvasViewController: UIViewController {
         // Known by its first bytes, not its name.
         guard IncomingFiles.isPhotoshop(copy) else {
             try? FileManager.default.removeItem(at: copy)
-            showMessage("Could not import", "“\(shown)” is not a Photoshop file. Splat opens Photoshop files (.psd) from other apps.")
+            showMessage("Could not import", "“\(shown)” is not a Photoshop file. Carnet opens Photoshop files (.psd) from other apps.")
             incomingFileArrived()
             return
         }
         importPhotoshop(at: copy, name: item.name, removeAfter: true)
     }
 
-    /// iPadOS hands Splat a copy of a shared file in Documents/Inbox;
+    /// iPadOS hands Carnet a copy of a shared file in Documents/Inbox;
     /// once read, the copy is not needed.
     private static func removeInboxCopy(_ url: URL) {
         guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
@@ -4529,7 +4529,7 @@ final class CanvasViewController: UIViewController {
 
     /// Reads a Photoshop file and makes a layered scrap of it, then opens it.
     /// `name`: the scrap's name (the file's own, by default); `removeAfter`:
-    /// the file is Splat's own copy, deleted once read.
+    /// the file is Carnet's own copy, deleted once read.
     fileprivate func importPhotoshop(at url: URL, name: String? = nil, removeAfter: Bool = false) {
         guard renderer != nil, !opening, !importing else {
             if removeAfter { try? FileManager.default.removeItem(at: url) }
@@ -4559,7 +4559,7 @@ final class CanvasViewController: UIViewController {
             var reason = "The file could not be read."
             if case PSDFile.Failure.unreadable(let why)? = error as? PSDFile.Failure, !why.isEmpty { reason = why }
             if case PSDFile.Failure.tooLarge? = error as? PSDFile.Failure {
-                reason = "The picture is larger than Splat can open."
+                reason = "The picture is larger than Carnet can open."
             }
             showMessage("Could not import", reason)
             return
@@ -4581,13 +4581,13 @@ final class CanvasViewController: UIViewController {
             self.browser?.setBusy(nil)
             self.browser?.refresh()
             guard let id = id else {
-                self.showMessage("Could not import", "The file holds no layers Splat can read.")
+                self.showMessage("Could not import", "The file holds no layers Carnet can read.")
                 return
             }
             self.browserOpen(id)
             if picture.hadBlendModes {
                 self.showMessage("Blend modes shown as Normal",
-                                 "Some layers in this file use a blend mode other than Normal. Splat shows them as Normal, and writes them as Normal when it exports.")
+                                 "Some layers in this file use a blend mode other than Normal. Carnet shows them as Normal, and writes them as Normal when it exports.")
             }
         })
     }
@@ -4684,7 +4684,7 @@ final class CanvasViewController: UIViewController {
     private func share(_ data: Data, format: ExportFormat, from source: UIView) {
         let stamp = Self.fileStamp.string(from: Date())
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("Splat \(stamp).\(format.fileExtension)")
+            .appendingPathComponent("Carnet \(stamp).\(format.fileExtension)")
         do {
             try data.write(to: url)
         } catch {
@@ -4873,8 +4873,8 @@ final class EyedropperMagnifier: UIView {
 }
 
 /// Torn paper edges, as the tear tool tears a floating piece: the same
-/// torn line, fringe of fibres and thinner split band (splat::tearLeft
-/// and the noise under it in SplatCore.h, worked out here on the CPU for
+/// torn line, fringe of fibres and thinner split band (carnet::tearLeft
+/// and the noise under it in CarnetCore.h, worked out here on the CPU for
 /// a picture used once).
 enum TornPaper {
     /// A mask for a sheet `width` x `height` pixels torn along its top,
@@ -4912,7 +4912,7 @@ enum TornPaper {
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
-    /// splat::tearLeft: how much of the paper is left at q after a pull
+    /// carnet::tearLeft: how much of the paper is left at q after a pull
     /// from a to b (xy and the radius); 1 out of reach.
     static func left(_ q: SIMD2<Float>, _ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float {
         let pa = SIMD2<Float>(a.x, a.y)
@@ -4945,7 +4945,7 @@ enum TornPaper {
         return t * t * (3 - 2 * t)
     }
 
-    // splat::hashU, hash2i, h01 and h2.
+    // carnet::hashU, hash2i, h01 and h2.
     private static func hashU(_ v: UInt32) -> UInt32 {
         var x = v
         x ^= x >> 16; x = x &* 0x7feb352d
@@ -4962,7 +4962,7 @@ enum TornPaper {
 
     private static func h2(_ h: UInt32) -> SIMD2<Float> { SIMD2(h01(h), h01(hashU(h ^ 0x9e37_79b9))) }
 
-    /// splat::tearNoise: value noise, 0...1.
+    /// carnet::tearNoise: value noise, 0...1.
     private static func noise(_ p: SIMD2<Float>, _ seed: UInt32) -> Float {
         let i = p.rounded(.down)
         let f = p - i
@@ -4974,7 +4974,7 @@ enum TornPaper {
         return top + (bottom - top) * u.y
     }
 
-    /// splat::tearFbm: value noise at a few sizes, -1...1.
+    /// carnet::tearFbm: value noise at a few sizes, -1...1.
     private static func fbm(_ start: SIMD2<Float>, _ seed: UInt32, _ octaves: Int) -> Float {
         var sum: Float = 0, amp: Float = 0.5, total: Float = 0
         var p = start
@@ -4987,7 +4987,7 @@ enum TornPaper {
         return sum / total * 2 - 1
     }
 
-    /// splat::tearFibres: loose fibres, thin strands every way, 0...1.
+    /// carnet::tearFibres: loose fibres, thin strands every way, 0...1.
     private static func fibres(_ p: SIMD2<Float>) -> Float {
         let cell: Float = 7
         let c = (p / cell).rounded(.down)
@@ -5052,7 +5052,7 @@ enum PaperPresets {
         try? data.write(to: url, options: .atomic)
     }
 
-    /// The paper's colour as the canvas shows it (SplatCore's
+    /// The paper's colour as the canvas shows it (CarnetCore's
     /// customPaperWhite), sRGB.
     static func paperColor(_ s: SurfaceKind) -> UIColor {
         let p = s.asCustom

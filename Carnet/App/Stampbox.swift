@@ -9,7 +9,7 @@
 // StampOverlay is the stamp over the canvas while the tool is selected,
 // in the guides' blue: drag it, turn it (two fingers, or its knob), and
 // tap it to print it in the current colour (see Renderer.printStamp and
-// splat::stampPrint for the print itself).
+// carnet::stampPrint for the print itself).
 
 import UIKit
 

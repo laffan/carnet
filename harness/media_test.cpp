@@ -16,9 +16,9 @@ void check(bool passes, const char* message)
     ++failures;
 }
 
-SplatDab contact(float x, float y, float pressure)
+CarnetDab contact(float x, float y, float pressure)
 {
-    SplatDab d{};
+    CarnetDab d{};
     d.pos = {x, y};
     d.dir = {1, 0};
     d.azimuth = {0, 1};
@@ -34,11 +34,11 @@ struct PencilReading { double mean, deviation; };
 PencilReading pencilLine(float pressure)
 {
     Engine e;
-    e.init(96, 40, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
-    e.U.tool.kind = SPLAT_TOOL_PENCIL;
+    e.init(96, 40, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+    e.U.tool.kind = CARNET_TOOL_PENCIL;
     e.U.tool.radius = 4;
     e.U.tool.load = 1;
-    std::vector<SplatDab> line;
+    std::vector<CarnetDab> line;
     for (int x = 10; x <= 85; ++x) {
         auto d = contact(float(x), 20, pressure);
         d.ds = 1;
@@ -93,7 +93,7 @@ InkReading inkSpot(int surface, float water, float pressure, float dt, bool drop
 {
     Engine e;
     e.init(64, 64, surface, 264.0f / 25.4f);
-    e.U.tool.kind = SPLAT_TOOL_INK;
+    e.U.tool.kind = CARNET_TOOL_INK;
     e.U.tool.radius = 10;
     e.U.tool.load = 1;
     e.U.tool.water = water;
@@ -141,13 +141,13 @@ InkReading inkSpot(int surface, float water, float pressure, float dt, bool drop
 void wetInWet(bool dryFirst)
 {
     Engine e;
-    e.init(96, 48, SPLAT_SURFACE_WATERCOLOR, 264.0f / 25.4f);
-    e.U.tool.kind = SPLAT_TOOL_INK;
+    e.init(96, 48, CARNET_SURFACE_WATERCOLOR, 264.0f / 25.4f);
+    e.U.tool.kind = CARNET_TOOL_INK;
     e.U.tool.radius = 11;
     e.U.tool.load = 1;
     e.U.tool.water = 1;
     e.U.tool.color = {1, .92f, .65f, 1};
-    std::vector<SplatDab> band;
+    std::vector<CarnetDab> band;
     for (int x = 10; x < 84; x += 2) {
         auto d = contact(x, 24, .72f);
         d.dt = 1.0f / 100;
@@ -196,7 +196,7 @@ void dryProfile(int surface)
 {
     Engine e;
     e.init(96, 56, surface, 264.0f / 25.4f);
-    e.U.tool.kind = SPLAT_TOOL_INK;
+    e.U.tool.kind = CARNET_TOOL_INK;
     e.U.tool.radius = 12;
     e.U.tool.load = 1;
     e.U.tool.water = .8f;
@@ -224,16 +224,16 @@ void dryProfile(int surface)
     double rim = *std::max_element(row + 37, row + 49);
     double covariance = product / count - meanDensity / count * meanHeight / count;
     std::printf("Surface %d dry profile: rim/core %.2f, height-density covariance %.5f\n", surface, rim / core, covariance);
-    if (surface == SPLAT_SURFACE_WATERCOLOR)
+    if (surface == CARNET_SURFACE_WATERCOLOR)
         check(covariance < 0, "cold-press hollows trap more pigment");
-    if (surface == SPLAT_SURFACE_FLAT)
+    if (surface == CARNET_SURFACE_FLAT)
         check(rim > core, "the drying wash leaves a tide mark on Bristol");
 }
 
 // A short horizontal ink stroke at y, dabs every 2 px.
-std::vector<SplatDab> inkLine(float x0, float x1, float y, float pressure)
+std::vector<CarnetDab> inkLine(float x0, float x1, float y, float pressure)
 {
-    std::vector<SplatDab> dabs;
+    std::vector<CarnetDab> dabs;
     for (float x = x0; x <= x1; x += 2) {
         auto d = contact(x, y, pressure);
         d.ds = 2;
@@ -249,14 +249,14 @@ std::vector<SplatDab> inkLine(float x0, float x1, float y, float pressure)
 void paperSwitch()
 {
     Engine e;
-    e.init(96, 48, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
-    e.U.tool.kind = SPLAT_TOOL_PENCIL;
+    e.init(96, 48, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+    e.U.tool.kind = CARNET_TOOL_PENCIL;
     e.U.tool.radius = 3;
     e.U.tool.load = 1;
     e.U.tool.color = {.004f, .0043f, .0052f, 1};
     auto pencilDabs = inkLine(8, 88, 12, .7f);
     e.pencil(pencilDabs);
-    e.U.tool.kind = SPLAT_TOOL_INK;
+    e.U.tool.kind = CARNET_TOOL_INK;
     e.U.tool.radius = 8;
     e.U.tool.water = .4f;
     e.U.tool.color = {.05f, .1f, .5f, 1};
@@ -267,9 +267,9 @@ void paperSwitch()
     e.composite(flat);
     auto layers = e.stain.d;
     auto pencilLayer = e.surf.d;
-    e.setSurface(SPLAT_SURFACE_GRAPH);
+    e.setSurface(CARNET_SURFACE_GRAPH);
     e.composite(graph);
-    e.setSurface(SPLAT_SURFACE_FLAT);
+    e.setSurface(CARNET_SURFACE_FLAT);
     e.composite(back);
     bool kept = true;
     for (size_t i = 0; i < layers.size(); ++i)
@@ -284,21 +284,21 @@ void paperSwitch()
 void transparentExport()
 {
     Engine e;
-    e.init(96, 48, SPLAT_SURFACE_WATERCOLOR, 264.0f / 25.4f);
+    e.init(96, 48, CARNET_SURFACE_WATERCOLOR, 264.0f / 25.4f);
     std::vector<uint8_t> rgba, view;
     e.compositeClear(rgba);
     bool empty = true;
     for (size_t i = 0; i < rgba.size(); i += 4) empty &= rgba[i + 3] == 0;
     check(empty, "an empty canvas exports fully transparent");
 
-    e.U.tool.kind = SPLAT_TOOL_INK;
+    e.U.tool.kind = CARNET_TOOL_INK;
     e.U.tool.radius = 8;
     e.U.tool.load = 1;
     e.U.tool.water = .5f;
     e.U.tool.color = {.9f, .5f, .02f, 1};
     e.inkDeposit(inkLine(8, 44, 24, .7f));
     for (int i = 0; i < 600 && e.inkActive(); ++i) e.inkSimStep(1.0f / 60);
-    e.U.tool.kind = SPLAT_TOOL_OIL;
+    e.U.tool.kind = CARNET_TOOL_OIL;
     e.U.tool.radius = 10;
     e.U.tool.color = {.95f, .95f, .94f, 1};
     e.U.tool.bristles = 16;
@@ -325,20 +325,20 @@ void pencilColour()
 {
     auto core = [](float3 colour) {
         Engine e;
-        e.init(96, 40, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
-        e.U.tool.kind = SPLAT_TOOL_PENCIL;
+        e.init(96, 40, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+        e.U.tool.kind = CARNET_TOOL_PENCIL;
         e.U.tool.radius = 4;
         e.U.tool.load = 1;
-        e.U.tool.color = splat::f4(colour, 1);
+        e.U.tool.color = carnet::f4(colour, 1);
         e.pencil(inkLine(10, 85, 20, .9f));
         std::vector<uint8_t> img;
         e.composite(img);
         double sum[3]{};
         for (int x = 20; x < 76; ++x)
             for (int c = 0; c < 3; ++c) sum[c] += img[(20 * e.W + x) * 3 + c] / 56.0;
-        return splat::f3(float(sum[0]), float(sum[1]), float(sum[2]));
+        return carnet::f3(float(sum[0]), float(sum[1]), float(sum[2]));
     };
-    float3 red = core(splat::f3(.75f, .03f, .02f)), graphite = core(splat::f3(.004f, .0043f, .0052f));
+    float3 red = core(carnet::f3(.75f, .03f, .02f)), graphite = core(carnet::f3(.004f, .0043f, .0052f));
     std::printf("pencil core sRGB: red %.0f %.0f %.0f, graphite %.0f %.0f %.0f\n",
                 red.x, red.y, red.z, graphite.x, graphite.y, graphite.z);
     check(red.x > red.y + 60 && red.x > red.z + 60, "a red pencil lays red");
@@ -350,8 +350,8 @@ void pencilColour()
 double hairLines(float presence, float water)
 {
     Engine e;
-    e.init(120, 48, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
-    e.U.tool.kind = SPLAT_TOOL_INK;
+    e.init(120, 48, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+    e.U.tool.kind = CARNET_TOOL_INK;
     e.U.tool.radius = 14;
     e.U.tool.load = 1;
     e.U.tool.water = water;
@@ -379,8 +379,8 @@ void waterBlend()
 {
     for (bool dried : {false, true}) {
         Engine e;
-        e.init(80, 96, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
-        e.U.tool.kind = SPLAT_TOOL_INK;
+        e.init(80, 96, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+        e.U.tool.kind = CARNET_TOOL_INK;
         e.U.tool.radius = 10;
         e.U.tool.load = 1;
         e.U.tool.water = .3f;
@@ -395,7 +395,7 @@ void waterBlend()
         e.U.tool.load = 0;
         e.U.tool.water = 1;
         e.U.tool.radius = 12;
-        std::vector<SplatDab> down;
+        std::vector<CarnetDab> down;
         for (float y = 8; y <= 88; y += 3) {
             auto d = contact(40, y, .7f);
             d.dir = {0, 1};
@@ -405,11 +405,11 @@ void waterBlend()
             d.reservoir = 1;
             down.push_back(d);
         }
-        e.oilBrushLoad(down[0], 0, SPLAT_EXCHANGE_INK);
+        e.oilBrushLoad(down[0], 0, CARNET_EXCHANGE_INK);
         e.beginInkStroke(.1);
         for (auto& d : down) {
             e.inkDeposit({d}, .1);
-            e.brushDab(d, SPLAT_EXCHANGE_INK, .1);
+            e.brushDab(d, CARNET_EXCHANGE_INK, .1);
         }
         for (int i = 0; i < 1800 && e.inkActive(); ++i) e.inkSimStep(1.0f / 60);
         double after = 0, carried = 0, underBrush = 0, stainLost = 0;
@@ -444,8 +444,8 @@ void sponge()
 {
     for (bool dried : {false, true}) {
         Engine e;
-        e.init(96, 64, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
-        e.U.tool.kind = SPLAT_TOOL_INK;
+        e.init(96, 64, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+        e.U.tool.kind = CARNET_TOOL_INK;
         e.U.tool.radius = 22;
         e.U.tool.load = 1;
         e.U.tool.water = 1;
@@ -464,7 +464,7 @@ void sponge()
         };
         double water0 = sum(true, 6), pigment0 = sum(false, 1e9);
         auto stain0 = e.stain.d;
-        e.U.tool.kind = SPLAT_TOOL_SPONGE;
+        e.U.tool.kind = CARNET_TOOL_SPONGE;
         e.U.tool.radius = 12;
         e.U.tool.load = .8f;
         // Held still for a quarter of a second.
@@ -494,7 +494,7 @@ void sponge()
 void spongeSmears()
 {
     auto drag = [](Engine& e, int mode, float x0, float x1, float y, float radius) {
-        std::vector<SplatDab> path;
+        std::vector<CarnetDab> path;
         for (float x = x0; x <= x1; x += 3) {
             auto d = contact(x, y, .8f);
             d.ds = 3;
@@ -504,7 +504,7 @@ void spongeSmears()
             path.push_back(d);
         }
         e.U.tool.radius = radius;
-        e.U.tool.kind = mode == SPLAT_EXCHANGE_SPONGE ? SPLAT_TOOL_SPONGE : SPLAT_TOOL_INK;
+        e.U.tool.kind = mode == CARNET_EXCHANGE_SPONGE ? CARNET_TOOL_SPONGE : CARNET_TOOL_INK;
         e.oilBrushLoad(path[0], e.U.tool.load, mode);
         e.beginInkStroke(.1);
         for (auto& d : path) {
@@ -520,8 +520,8 @@ void spongeSmears()
 
     {   // Pencil: graphite wiped along onto clean paper.
         Engine e;
-        e.init(100, 48, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
-        e.U.tool.kind = SPLAT_TOOL_PENCIL;
+        e.init(100, 48, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+        e.U.tool.kind = CARNET_TOOL_PENCIL;
         e.U.tool.radius = 4;
         e.U.tool.load = 1;
         e.U.tool.color = {.004f, .0043f, .0052f, 1};
@@ -530,7 +530,7 @@ void spongeSmears()
         double in0, beyond0, in1, beyond1;
         split(e, g, in0, beyond0);
         e.U.tool.load = .8f;
-        drag(e, SPLAT_EXCHANGE_SPONGE, 20, 80, 24, 12);
+        drag(e, CARNET_EXCHANGE_SPONGE, 20, 80, 24, 12);
         split(e, g, in1, beyond1);
         std::printf("sponge on pencil: graphite beyond the hatching %.1f -> %.1f, in it %.1f -> %.1f\n",
                     beyond0, beyond1, in0, in1);
@@ -539,14 +539,14 @@ void spongeSmears()
     }
     {   // Oil: paint picked up and laid further on, two colours mixed.
         Engine e;
-        e.init(100, 48, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
-        e.U.tool.kind = SPLAT_TOOL_OIL;
+        e.init(100, 48, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+        e.U.tool.kind = CARNET_TOOL_OIL;
         e.U.tool.radius = 10;
         e.U.tool.load = 1;
         e.U.tool.bristles = 30;
         for (int c = 0; c < 2; ++c) {
-            e.U.tool.color = c ? splat::f4(.6f, .05f, .03f, 1) : splat::f4(.04f, .1f, .55f, 1);
-            std::vector<SplatDab> stroke;
+            e.U.tool.color = c ? carnet::f4(.6f, .05f, .03f, 1) : carnet::f4(.04f, .1f, .55f, 1);
+            std::vector<CarnetDab> stroke;
             for (float x = 8; x <= 46; x += 2) {
                 auto d = contact(x, c ? 30.0f : 18.0f, .9f);
                 d.ds = 2;
@@ -561,7 +561,7 @@ void spongeSmears()
         double in0, beyond0, in1, beyond1;
         split(e, v, in0, beyond0);
         e.U.tool.load = .8f;
-        drag(e, SPLAT_EXCHANGE_SPONGE, 20, 80, 24, 14);
+        drag(e, CARNET_EXCHANGE_SPONGE, 20, 80, 24, 14);
         split(e, v, in1, beyond1);
         // Mixed: the smear beyond holds both the blue and the red.
         double red = 0, blue = 0;
@@ -581,13 +581,13 @@ void spongeSmears()
         double lag[2], spread[2];
         for (int hard = 0; hard < 2; ++hard) {
             Engine e;
-            e.init(96, 96, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
-            e.U.tool.kind = SPLAT_TOOL_OIL;
+            e.init(96, 96, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+            e.U.tool.kind = CARNET_TOOL_OIL;
             e.U.tool.radius = 30;
             e.U.tool.load = 1;
             e.U.tool.bristles = 30;
-            e.U.tool.color = splat::f4(.6f, .05f, .03f, 1);
-            std::vector<SplatDab> stroke;
+            e.U.tool.color = carnet::f4(.6f, .05f, .03f, 1);
+            std::vector<CarnetDab> stroke;
             for (float x = 10; x <= 86; x += 2) {
                 auto d = contact(x, 48, .9f);
                 d.ds = 2;
@@ -597,15 +597,15 @@ void spongeSmears()
             }
             e.oilBrushLoad(stroke[0], 1);
             for (auto& d : stroke) e.oilDab(d);
-            e.U.tool.kind = SPLAT_TOOL_SPONGE;
+            e.U.tool.kind = CARNET_TOOL_SPONGE;
             e.U.tool.radius = 24;
             e.U.tool.load = .8f;
             e.U.tool.paintDensity = hard ? 0.0f : 1.0f;
             auto d = contact(48, 48, .8f);
             d.dt = 1.0f / 120;
             d.seed = .37f;
-            e.oilBrushLoad(d, e.U.tool.load, SPLAT_EXCHANGE_SPONGE);
-            for (int i = 0; i < 4; ++i) e.brushDab(d, SPLAT_EXCHANGE_SPONGE, .1);
+            e.oilBrushLoad(d, e.U.tool.load, CARNET_EXCHANGE_SPONGE);
+            for (int i = 0; i < 4; ++i) e.brushDab(d, CARNET_EXCHANGE_SPONGE, .1);
             // Paint left in the middle of the print: its spread, and how alike
             // neighbours 2 px apart are (high when the holes are large).
             double n = 0, m = 0, m2 = 0, c = 0;
@@ -623,11 +623,11 @@ void spongeSmears()
         check(spread[0] > .1 && spread[1] > .1, "a sponge's face prints a texture into wet paint");
         check(lag[1] > lag[0] + .2, "a hard sea sponge prints coarser than a soft kitchen sponge");
     }
-    for (int mode : {SPLAT_EXCHANGE_SPONGE, SPLAT_EXCHANGE_INK}) {
+    for (int mode : {CARNET_EXCHANGE_SPONGE, CARNET_EXCHANGE_INK}) {
         // Wet ink: the sponge smears it on; an empty dry brush lifts it.
         Engine e;
-        e.init(100, 48, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
-        e.U.tool.kind = SPLAT_TOOL_INK;
+        e.init(100, 48, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+        e.U.tool.kind = CARNET_TOOL_INK;
         e.U.tool.radius = 14;
         e.U.tool.load = 1;
         e.U.tool.water = .6f;
@@ -637,12 +637,12 @@ void spongeSmears()
         auto m = [&](int x, int y) { return double(e.ink.read(x, y).x + e.stain.read(x, y).x); };
         double in0, beyond0, in1, beyond1;
         split(e, m, in0, beyond0);
-        e.U.tool.load = mode == SPLAT_EXCHANGE_SPONGE ? .8f : 0.0f;
+        e.U.tool.load = mode == CARNET_EXCHANGE_SPONGE ? .8f : 0.0f;
         e.U.tool.water = 0;
         drag(e, mode, 14, 80, 24, 10);
         for (int i = 0; i < 1800 && e.inkActive(); ++i) e.inkSimStep(1.0f / 60);
         split(e, m, in1, beyond1);
-        if (mode == SPLAT_EXCHANGE_SPONGE) {
+        if (mode == CARNET_EXCHANGE_SPONGE) {
             std::printf("sponge through wet ink: pigment beyond %.2f -> %.2f, in the stroke %.2f -> %.2f\n",
                         beyond0, beyond1, in0, in1);
             check(beyond1 > beyond0 + .03 * in0, "a sponge smears wet ink along the stroke");
@@ -662,9 +662,9 @@ void dryTime()
     float rates[3] = {4, 1, .25f};
     for (int i = 0; i < 3; ++i) {
         Engine e;
-        e.init(96, 48, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
-        e.U.surface = SplatSurfaceDrying(e.U.surface, rates[i]);
-        e.U.tool.kind = SPLAT_TOOL_INK;
+        e.init(96, 48, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+        e.U.surface = CarnetSurfaceDrying(e.U.surface, rates[i]);
+        e.U.tool.kind = CARNET_TOOL_INK;
         e.U.tool.radius = 15;
         e.U.tool.load = .7f;
         e.U.tool.water = .5f;
@@ -684,9 +684,9 @@ void dryTime()
     float slow[2] = {1, .05f};
     for (int i = 0; i < 2; ++i) {
         Engine e;
-        e.init(200, 120, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
-        e.U.surface = SplatSurfaceDrying(e.U.surface, slow[i]);
-        e.U.tool.kind = SPLAT_TOOL_INK;
+        e.init(200, 120, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+        e.U.surface = CarnetSurfaceDrying(e.U.surface, slow[i]);
+        e.U.tool.kind = CARNET_TOOL_INK;
         e.U.tool.radius = 30;
         e.U.tool.load = 0;
         e.U.tool.water = 1;
@@ -695,7 +695,7 @@ void dryTime()
         for (int s = 0; s < 60 * 30; ++s) {
             e.inkSimStep(1.0f / 60);
             if (s % 30 != 0) continue;
-            int wet = int(std::count_if(e.ink.d.begin(), e.ink.d.end(), [](float4 p) { return p.w > splat::INK_HWET; }));
+            int wet = int(std::count_if(e.ink.d.begin(), e.ink.d.end(), [](float4 p) { return p.w > carnet::INK_HWET; }));
             peak[i] = std::max(peak[i], wet);
         }
     }
@@ -710,9 +710,9 @@ void mottling()
     double spread[2]{};
     for (int k = 0; k < 2; ++k) {
         Engine e;
-        e.init(160, 64, SPLAT_SURFACE_FLAT, 264.0f / 25.4f);
+        e.init(160, 64, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
         if (k == 0) e.U.surface.mottle = 0;
-        e.U.tool.kind = SPLAT_TOOL_INK;
+        e.U.tool.kind = CARNET_TOOL_INK;
         e.U.tool.radius = 22;
         e.U.tool.load = 1;
         e.U.tool.water = .6f;
@@ -748,14 +748,14 @@ void resolutionMatch()
     for (int k = 0; k < 2; ++k) {
         float s = k == 0 ? 1.0f : 2.0f;
         Engine e;
-        e.init(int(120 * s), int(56 * s), SPLAT_SURFACE_FLAT, 264.0f / 25.4f * s, s);
-        e.U.tool.kind = SPLAT_TOOL_INK;
+        e.init(int(120 * s), int(56 * s), CARNET_SURFACE_FLAT, 264.0f / 25.4f * s, s);
+        e.U.tool.kind = CARNET_TOOL_INK;
         e.U.tool.radius = 14 * s;
         e.U.tool.load = 1;
         e.U.tool.water = .5f;
         e.U.tool.presence = .5f;
         e.U.tool.color = {.05f, .1f, .4f, 1};
-        std::vector<SplatDab> dabs;
+        std::vector<CarnetDab> dabs;
         float travel = 0;
         for (float x = 12; x <= 108; x += 2) {
             auto d = contact(x * s, 28 * s, .8f);
@@ -801,14 +801,14 @@ void solublePencil()
     double kept[2], washed[2];
     for (int soluble = 0; soluble < 2; ++soluble) {
         Engine e;
-        e.init(100, 64, SPLAT_SURFACE_WATERCOLOR, 264.0f / 25.4f);
-        e.U.tool.kind = SPLAT_TOOL_PENCIL;
+        e.init(100, 64, CARNET_SURFACE_WATERCOLOR, 264.0f / 25.4f);
+        e.U.tool.kind = CARNET_TOOL_PENCIL;
         e.U.tool.radius = 3;
         e.U.tool.load = 1;
         e.U.tool.water = float(soluble);
         e.U.tool.color = {.6f, .04f, .03f, 1};
         for (float x = 14; x <= 86; x += 8) {
-            std::vector<SplatDab> line;
+            std::vector<CarnetDab> line;
             for (float y = 8; y <= 56; y += 2) {
                 auto d = contact(x, y, .8f);
                 d.dir = {0, 1};
@@ -820,12 +820,12 @@ void solublePencil()
         }
         double g0 = 0;
         for (auto& v : e.surf.d) g0 += v.x;
-        e.U.tool.kind = SPLAT_TOOL_INK;
+        e.U.tool.kind = CARNET_TOOL_INK;
         e.U.tool.load = 0;
         e.U.tool.water = 1;
         e.U.tool.radius = 10;
         e.U.tool.color = {.005f, .005f, .006f, 1};
-        std::vector<SplatDab> across;
+        std::vector<CarnetDab> across;
         for (float x = 4; x <= 96; x += 3) {
             auto d = contact(x, 32, .75f);
             d.ds = 3;
@@ -833,11 +833,11 @@ void solublePencil()
             d.speed = 360;
             across.push_back(d);
         }
-        e.oilBrushLoad(across[0], 0, SPLAT_EXCHANGE_INK);
+        e.oilBrushLoad(across[0], 0, CARNET_EXCHANGE_INK);
         e.beginInkStroke(.1);
         for (auto& d : across) {
             e.inkDeposit({d}, .1);
-            e.brushDab(d, SPLAT_EXCHANGE_INK, .1);
+            e.brushDab(d, CARNET_EXCHANGE_INK, .1);
         }
         for (int i = 0; i < 1800 && e.inkActive(); ++i) e.inkSimStep(1.0f / 60);
         double g1 = 0, stainG = 0;
@@ -860,14 +860,14 @@ void solubleDrag()
     double trail[2];
     for (int hi = 0; hi < 2; ++hi) {
         Engine e;
-        e.init(140, 64, SPLAT_SURFACE_WATERCOLOR, 264.0f / 25.4f);
-        e.U.tool.kind = SPLAT_TOOL_PENCIL;
+        e.init(140, 64, CARNET_SURFACE_WATERCOLOR, 264.0f / 25.4f);
+        e.U.tool.kind = CARNET_TOOL_PENCIL;
         e.U.tool.radius = 3;
         e.U.tool.load = 1;
         e.U.tool.water = 1;
         e.U.tool.color = {.6f, .04f, .03f, 1};
         for (float x = 14; x <= 86; x += 8) {
-            std::vector<SplatDab> line;
+            std::vector<CarnetDab> line;
             for (float y = 8; y <= 56; y += 2) {
                 auto d = contact(x, y, .8f);
                 d.dir = {0, 1};
@@ -877,13 +877,13 @@ void solubleDrag()
             }
             e.pencil(line);
         }
-        e.U.tool.kind = SPLAT_TOOL_INK;
+        e.U.tool.kind = CARNET_TOOL_INK;
         e.U.tool.load = 0;
         e.U.tool.water = 1;
         e.U.tool.presence = float(hi);
         e.U.tool.radius = 10;
         e.U.tool.color = {.005f, .005f, .006f, 1};
-        std::vector<SplatDab> across;
+        std::vector<CarnetDab> across;
         for (float x = 4; x <= 132; x += 3) {
             auto d = contact(x, 32, .75f);
             d.ds = 3;
@@ -891,11 +891,11 @@ void solubleDrag()
             d.speed = 360;
             across.push_back(d);
         }
-        e.oilBrushLoad(across[0], 0, SPLAT_EXCHANGE_INK);
+        e.oilBrushLoad(across[0], 0, CARNET_EXCHANGE_INK);
         e.beginInkStroke(.1);
         for (auto& d : across) {
             e.inkDeposit({d}, .1);
-            e.brushDab(d, SPLAT_EXCHANGE_INK, .1);
+            e.brushDab(d, CARNET_EXCHANGE_INK, .1);
         }
         for (int i = 0; i < 1800 && e.inkActive(); ++i) e.inkSimStep(1.0f / 60);
         double past = 0;
@@ -914,16 +914,16 @@ void solubleDrag()
 // white over the paper) is close to the result on light and dark paper.
 void moveTool()
 {
-    for (int kind : {SPLAT_SURFACE_WATERCOLOR, SPLAT_SURFACE_GRAPH | SPLAT_SURFACE_DARK_BIT}) {
+    for (int kind : {CARNET_SURFACE_WATERCOLOR, CARNET_SURFACE_GRAPH | CARNET_SURFACE_DARK_BIT}) {
         Engine e;
         e.init(160, 96, kind, 264.0f / 25.4f);
-        e.U.tool.kind = SPLAT_TOOL_PENCIL;
+        e.U.tool.kind = CARNET_TOOL_PENCIL;
         e.U.tool.radius = 3;
         e.U.tool.load = 1;
         e.U.tool.water = 1;
         e.U.tool.color = {.6f, .04f, .03f, 1};
         for (float x = 30; x <= 110; x += 10) {
-            std::vector<SplatDab> line;
+            std::vector<CarnetDab> line;
             for (float y = 14; y <= 70; y += 2) {
                 auto d = contact(x, y, .8f);
                 d.dir = {0, 1};
@@ -933,12 +933,12 @@ void moveTool()
             }
             e.pencil(line);
         }
-        e.U.tool.kind = SPLAT_TOOL_OIL;
+        e.U.tool.kind = CARNET_TOOL_OIL;
         e.U.tool.radius = 7;
         e.U.tool.load = 1;
         e.U.tool.paintDensity = .5f;
         e.U.tool.color = {.95f, .8f, .1f, 1};
-        std::vector<SplatDab> oil;
+        std::vector<CarnetDab> oil;
         for (float x = 24; x <= 120; x += 1.5f) {
             auto d = contact(x, 60, .7f);
             d.ds = 1.5f;
@@ -949,12 +949,12 @@ void moveTool()
         }
         e.oilBrushLoad(oil[0], 1);
         for (auto& d : oil) e.oilDab(d);
-        e.U.tool.kind = SPLAT_TOOL_INK;
+        e.U.tool.kind = CARNET_TOOL_INK;
         e.U.tool.load = .8f;
         e.U.tool.water = .4f;
         e.U.tool.radius = 8;
         e.U.tool.color = {.02f, .05f, .3f, 1};
-        std::vector<SplatDab> across;
+        std::vector<CarnetDab> across;
         for (float x = 20; x <= 120; x += 3) {
             auto d = contact(x, 34, .7f);
             d.ds = 3;
@@ -962,11 +962,11 @@ void moveTool()
             d.speed = 360;
             across.push_back(d);
         }
-        e.oilBrushLoad(across[0], 0, SPLAT_EXCHANGE_INK);
+        e.oilBrushLoad(across[0], 0, CARNET_EXCHANGE_INK);
         e.beginInkStroke(.1);
         for (auto& d : across) {
             e.inkDeposit({d}, .1);
-            e.brushDab(d, SPLAT_EXCHANGE_INK, .1);
+            e.brushDab(d, CARNET_EXCHANGE_INK, .1);
         }
         for (int i = 0; i < 20; ++i) e.inkSimStep(1.0f / 60);
 
@@ -998,7 +998,7 @@ void moveTool()
         }
         diff /= double(moved.size());
         std::printf("move tool (%s): preview differs from the moved drawing by %.2f/255 on average (largest %.0f)\n",
-                    kind == SPLAT_SURFACE_WATERCOLOR ? "watercolour" : "dark graph", diff, worst);
+                    kind == CARNET_SURFACE_WATERCOLOR ? "watercolour" : "dark graph", diff, worst);
         check(exact, "moving the drawing carries every dry layer by the drag");
         check(bare, "the strip a move uncovers is bare paper");
         check(diff < 6, "the move preview looks like the moved drawing");
@@ -1027,17 +1027,17 @@ int main()
         check(wash[s].filmLifetime > middle.filmLifetime && middle.filmLifetime > neat.filmLifetime, "a wash stays wet longer than straight ink");
         check(wash[s].outside > middle.outside && middle.outside > neat.outside + .01, "more of the pigment moves beyond the initial dab in a wash");
     }
-    check(wash[SPLAT_SURFACE_GRAPH].filmLifetime < wash[SPLAT_SURFACE_FLAT].filmLifetime,
+    check(wash[CARNET_SURFACE_GRAPH].filmLifetime < wash[CARNET_SURFACE_FLAT].filmLifetime,
           "uncoated graph paper soaks up a wash sooner than sized Bristol");
-    auto lightInk = inkSpot(SPLAT_SURFACE_FLAT, 1, .2f, 1.0f / 60);
+    auto lightInk = inkSpot(CARNET_SURFACE_FLAT, 1, .2f, 1.0f / 60);
     check(lightInk.water < wash[0].water * .5, "pressing opens the ink brush belly and delivers more fluid");
-    auto highRate = inkSpot(SPLAT_SURFACE_FLAT, 1, .65f, 1.0f / 120);
+    auto highRate = inkSpot(CARNET_SURFACE_FLAT, 1, .65f, 1.0f / 120);
     check(std::abs(highRate.outside - wash[0].outside) < .06 && std::abs(highRate.filmLifetime - wash[0].filmLifetime) < .3,
           "ink spread and drying time are similar at 60 and 120 Hz");
-    auto dropped = inkSpot(SPLAT_SURFACE_FLAT, 1, .65f, 1.0f / 60, true);
+    auto dropped = inkSpot(CARNET_SURFACE_FLAT, 1, .65f, 1.0f / 60, true);
     check(std::abs(dropped.filmLifetime - wash[0].filmLifetime) < .1 * wash[0].filmLifetime,
           "intermittent dropped frames preserve drying time within ten percent");
-    inkSpot(SPLAT_SURFACE_WATERCOLOR, .8f, .9f, 1.0f / 60, false, true);
+    inkSpot(CARNET_SURFACE_WATERCOLOR, .8f, .9f, 1.0f / 60, false, true);
 
     paperSwitch();
     transparentExport();

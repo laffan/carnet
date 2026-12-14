@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-using namespace splat;
+using namespace carnet;
 
 namespace {
 
@@ -33,7 +33,7 @@ float spacing(float R, float p) { return std::max(0.5f, 0.52f * R * (0.52f + 0.4
 void stroke(Engine& e, const Pen& pen, std::function<float2(float)> path, std::function<float(float)> pressure,
             float seed, float altitude = 1.25f, float2 azimuth = float2{0.6f, 0.8f}, float speed = 450.0f)
 {
-    std::vector<SplatDab> dabs;
+    std::vector<CarnetDab> dabs;
     float travel = 0;
     float t = 0;
     float2 prev = path(0);
@@ -48,7 +48,7 @@ void stroke(Engine& e, const Pen& pen, std::function<float2(float)> path, std::f
         float p = pressure(t2);
         float s = spacing(pen.radius, p);
         if (carry >= s && seg > 0) {
-            SplatDab d{};
+            CarnetDab d{};
             d.pos = q;
             float2 dir = (q - prev) / seg;
             d.dir = dir;
@@ -70,7 +70,7 @@ void stroke(Engine& e, const Pen& pen, std::function<float2(float)> path, std::f
         t = t2;
     }
     for (size_t i = 0; i < dabs.size(); i += 32) {
-        std::vector<SplatDab> batch(dabs.begin() + long(i), dabs.begin() + long(std::min(i + 32, dabs.size())));
+        std::vector<CarnetDab> batch(dabs.begin() + long(i), dabs.begin() + long(std::min(i + 32, dabs.size())));
         e.pencil(batch);
     }
 }
@@ -81,7 +81,7 @@ void column(Engine& e, const Pen& pen, float x0, float w, float s, unsigned& see
 {
     auto seed = [&]() { seedN = seedN * 1664525u + 1013904223u; return float(seedN >> 8) / 16777216.0f; };
     float x1 = x0 + w;
-    e.U.tool.kind = SPLAT_TOOL_PENCIL;
+    e.U.tool.kind = CARNET_TOOL_PENCIL;
     e.U.tool.radius = pen.radius;
     e.U.tool.color = simd_float4{0.004f, 0.0043f, 0.0052f, 1.0f};
     e.U.tool.erase = 0;
@@ -139,7 +139,7 @@ void save(const Engine& e, const std::string& path)
 int main(int argc, char** argv)
 {
     std::string dir = argc > 1 ? argv[1] : ".";
-    int surface = argc > 2 ? std::atoi(argv[2]) : SPLAT_SURFACE_WATERCOLOR;
+    int surface = argc > 2 ? std::atoi(argv[2]) : CARNET_SURFACE_WATERCOLOR;
     float s = argc > 3 ? float(std::atof(argv[3])) : 1.0f;
     struct Col { const char* name; float h; };
     std::vector<Col> cols = {{"before", -1.0f}, {"8B", 0.0f / 15}, {"4B", 4.0f / 15}, {"2B", 6.0f / 15},

@@ -9,7 +9,7 @@
 // canvas pixels per reference pixel: stroke positions and brush sizes.
 // Separately, `density` is the canvas's pixels per reference pixel of the
 // paper itself: paper grain, and everything physical (ink flow distances,
-// hair spacing, graphite tooth) follows it (SplatSurfaceParams.resScale).
+// hair spacing, graphite tooth) follows it (CarnetSurfaceParams.resScale).
 // A resize changes both together. A crop magnifies the strokes (scale)
 // but keeps the paper at the canvas's density, so the strokes are drawn
 // larger on the same paper rather than the paper being enlarged.
@@ -237,7 +237,7 @@ public struct PieceGrid: Equatable {
     /// Scale's amount for a new grid, and the most it goes.
     public static let defaultScaleAmount: Float = 0.2
     public static let maxScaleAmount: Float = 0.9
-    /// The most tints Tint picks from (SPLAT_PIECE_TINTS_MAX).
+    /// The most tints Tint picks from (CARNET_PIECE_TINTS_MAX).
     public static let maxTints = 16
 
     /// The seeds a grid's turns and sizes may use (they travel to the GPU
@@ -245,8 +245,8 @@ public struct PieceGrid: Equatable {
     public static let seedLimit: UInt32 = 1 << 20
 
     /// The copies' turns, sizes and tints as the shaders read them: seed *
-    /// 4 + flags (1 turned, 2 sized), 0 for none (splat::pieceCopyJitter;
-    /// the tints go in SplatPieceWarp).
+    /// 4 + flags (1 turned, 2 sized), 0 for none (carnet::pieceCopyJitter;
+    /// the tints go in CarnetPieceWarp).
     public var jitterCode: Float {
         guard isJittered else { return 0 }
         return Float((seed % Self.seedLimit) * 4 + (rotates ? 1 : 0) + (scales ? 2 : 0))
@@ -283,7 +283,7 @@ public struct PieceGrid: Equatable {
     }
 
     /// Copy (column, row)'s turn (radians, clockwise on screen) and size,
-    /// as splat::pieceCopyJitter picks them.
+    /// as carnet::pieceCopyJitter picks them.
     public func copyJitter(column: Int, row: Int) -> (angle: Float, scale: Float) {
         guard rotates || scales else { return (0, 1) }
         func mix(_ h0: UInt32) -> UInt32 {
@@ -990,7 +990,7 @@ public final class StrokeDocument {
 /// endian throughout. Undo is not kept; a document opened from a file can
 /// undo its last strokes as after a redraw.
 extension StrokeDocument {
-    private static let magic: UInt32 = 0x544C_5053   // "SPLT"
+    private static let magic: UInt32 = 0x544C_5053   // "SPLT", from when the app was Splat; kept so saved drawings still open
     // 2: move events. 3: eraser and solvent strokes (bit 1 of the tool flags).
     // 4: placed images and the scissors. 5: the scissors' Copy and Remove
     // (event 7: a lift with its mode; a plain move is still event 6).

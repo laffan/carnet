@@ -1,6 +1,6 @@
 // Mock <metal_stdlib>: just enough Metal Shading Language surface, with the
 // same (strict) signatures as Metal, for clang to type-check Kernels.metal
-// and SplatCore.h on Linux. It is never executed.
+// and CarnetCore.h on Linux. It is never executed.
 #pragma once
 #include <simd/simd.h>
 
@@ -26,7 +26,7 @@ typedef half half4 __attribute__((ext_vector_type(4)));
 // Metal converts between vector element types with constructors; model the
 // two used here.
 // float4(x) is either a scalar splat or a conversion from half4; one-argument
-// calls only (vectors are built with splat::f4 in the shaders).
+// calls only (vectors are built with carnet::f4 in the shaders).
 inline half4 mock_to_half4(simd_float4 v) { return __builtin_convertvector(v, half4); }
 inline simd_float4 mock_float4(float s) { return (simd_float4)(s); }
 inline simd_float4 mock_float4(half4 v) { return __builtin_convertvector(v, simd_float4); }

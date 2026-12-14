@@ -15,7 +15,7 @@
 import Foundation
 
 struct CanvasSnapshot {
-    static let magic: UInt32 = 0x434C_5053   // "SPLC"
+    static let magic: UInt32 = 0x434C_5053   // "SPLC", from when the app was Splat; kept so saved canvases still open
     static let version: UInt32 = 1
 
     var modified: Double

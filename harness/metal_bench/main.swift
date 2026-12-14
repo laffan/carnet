@@ -183,7 +183,7 @@ for i in 0..<8 {
                                   from: SIMD2(300, y), to: SIMD2(W - 300, y + 80), seconds: 0.8, wobble: 30)))
 }
 
-print("Splat GPU benchmark on \(device.name), canvas \(Int(canvas.width)) x \(Int(canvas.height))")
+print("Carnet GPU benchmark on \(device.name), canvas \(Int(canvas.width)) x \(Int(canvas.height))")
 scenario("Ink washes", surface: .watercolor, washes)
 scenario("Ink lines", surface: .flat, lines)
 scenario("Pencil", surface: .flat, pencil)

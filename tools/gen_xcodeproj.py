@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate Splat.xcodeproj/project.pbxproj.
+"""Generate Carnet.xcodeproj/project.pbxproj.
 
 The project is plain enough to write by hand, but generating it keeps the
 object IDs consistent. Re-run after adding or removing source files:
@@ -12,13 +12,13 @@ import hashlib
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BUNDLE_ID = "org.splatpaint.splat"
+BUNDLE_ID = "io.natelaffan.carnetpaint"
 DEPLOYMENT = "17.0"
 
 GROUPS = [
-    ("App", ["SplatApp.swift", "CanvasViewController.swift", "CanvasView.swift"]),
-    ("Engine", ["StrokeEngine.swift", "CanvasTiles.swift", "FrameMetrics.swift", "Renderer.swift", "Splat-Bridging-Header.h"]),
-    ("Shaders", ["SplatTypes.h", "SplatCompat.h", "SplatCore.h", "Kernels.metal"]),
+    ("App", ["CarnetApp.swift", "CanvasViewController.swift", "CanvasView.swift"]),
+    ("Engine", ["StrokeEngine.swift", "CanvasTiles.swift", "FrameMetrics.swift", "Renderer.swift", "Carnet-Bridging-Header.h"]),
+    ("Shaders", ["CarnetTypes.h", "CarnetCompat.h", "CarnetCore.h", "Kernels.metal"]),
 ]
 
 FILE_TYPES = {
@@ -35,7 +35,7 @@ def oid(name: str) -> str:
 def main() -> None:
     for group, files in GROUPS:
         for f in files:
-            p = ROOT / "Splat" / group / f
+            p = ROOT / "Carnet" / group / f
             assert p.exists(), f"missing {p}"
 
     objs = []
@@ -44,7 +44,7 @@ def main() -> None:
     group_ids = {}
     sources = []
 
-    app_ref = oid("product:Splat.app")
+    app_ref = oid("product:Carnet.app")
     for group, files in GROUPS:
         group_ids[group] = oid("group:" + group)
         for f in files:
@@ -62,14 +62,14 @@ def main() -> None:
                 sources.append(f"\t\t\t\t{bf} /* {f} in Sources */,")
 
     file_refs.append(
-        f"\t\t{app_ref} /* Splat.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; "
-        f"includeInIndex = 0; path = Splat.app; sourceTree = BUILT_PRODUCTS_DIR; }};"
+        f"\t\t{app_ref} /* Carnet.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; "
+        f"includeInIndex = 0; path = Carnet.app; sourceTree = BUILT_PRODUCTS_DIR; }};"
     )
 
     main_group = oid("group:main")
-    splat_group = oid("group:Splat")
+    carnet_group = oid("group:Carnet")
     products_group = oid("group:Products")
-    target = oid("target:Splat")
+    target = oid("target:Carnet")
     project = oid("project")
     sources_phase = oid("phase:sources")
     frameworks_phase = oid("phase:frameworks")
@@ -84,18 +84,18 @@ def main() -> None:
     groups = []
     groups.append(
         f"\t\t{main_group} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n"
-        f"\t\t\t\t{splat_group} /* Splat */,\n\t\t\t\t{products_group} /* Products */,\n"
+        f"\t\t\t\t{carnet_group} /* Carnet */,\n\t\t\t\t{products_group} /* Products */,\n"
         f"\t\t\t);\n\t\t\tsourceTree = \"<group>\";\n\t\t}};"
     )
     groups.append(
         f"\t\t{products_group} /* Products */ = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n"
-        f"\t\t\t\t{app_ref} /* Splat.app */,\n\t\t\t);\n\t\t\tname = Products;\n"
+        f"\t\t\t\t{app_ref} /* Carnet.app */,\n\t\t\t);\n\t\t\tname = Products;\n"
         f"\t\t\tsourceTree = \"<group>\";\n\t\t}};"
     )
     children = "".join(f"\t\t\t\t{group_ids[g]} /* {g} */,\n" for g, _ in GROUPS)
     groups.append(
-        f"\t\t{splat_group} /* Splat */ = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n{children}"
-        f"\t\t\t);\n\t\t\tpath = Splat;\n\t\t\tsourceTree = \"<group>\";\n\t\t}};"
+        f"\t\t{carnet_group} /* Carnet */ = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n{children}"
+        f"\t\t\t);\n\t\t\tpath = Carnet;\n\t\t\tsourceTree = \"<group>\";\n\t\t}};"
     )
     for g, files in GROUPS:
         ch = "".join(f"\t\t\t\t{oid('ref:' + g + '/' + f)} /* {f} */,\n" for f in files)
@@ -151,7 +151,7 @@ def main() -> None:
         "CURRENT_PROJECT_VERSION": "1",
         "DEVELOPMENT_TEAM": "",
         "GENERATE_INFOPLIST_FILE": "YES",
-        "INFOPLIST_KEY_CFBundleDisplayName": "Splat",
+        "INFOPLIST_KEY_CFBundleDisplayName": "Carnet",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES",
         "INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents": "YES",
         "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
@@ -167,7 +167,7 @@ def main() -> None:
         "SUPPORTED_PLATFORMS": "iphoneos iphonesimulator",
         "SUPPORTS_MACCATALYST": "NO",
         "SWIFT_EMIT_LOC_STRINGS": "YES",
-        "SWIFT_OBJC_BRIDGING_HEADER": "Splat/Engine/Splat-Bridging-Header.h",
+        "SWIFT_OBJC_BRIDGING_HEADER": "Carnet/Engine/Carnet-Bridging-Header.h",
         "SWIFT_VERSION": "5.0",
         "TARGETED_DEVICE_FAMILY": "2",
     }
@@ -208,9 +208,9 @@ def main() -> None:
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-\t\t{target} /* Splat */ = {{
+\t\t{target} /* Carnet */ = {{
 \t\t\tisa = PBXNativeTarget;
-\t\t\tbuildConfigurationList = {tgt_cfg_list} /* Build configuration list for PBXNativeTarget "Splat" */;
+\t\t\tbuildConfigurationList = {tgt_cfg_list} /* Build configuration list for PBXNativeTarget "Carnet" */;
 \t\t\tbuildPhases = (
 \t\t\t\t{sources_phase} /* Sources */,
 \t\t\t\t{frameworks_phase} /* Frameworks */,
@@ -220,9 +220,9 @@ def main() -> None:
 \t\t\t);
 \t\t\tdependencies = (
 \t\t\t);
-\t\t\tname = Splat;
-\t\t\tproductName = Splat;
-\t\t\tproductReference = {app_ref} /* Splat.app */;
+\t\t\tname = Carnet;
+\t\t\tproductName = Carnet;
+\t\t\tproductReference = {app_ref} /* Carnet.app */;
 \t\t\tproductType = "com.apple.product-type.application";
 \t\t}};
 /* End PBXNativeTarget section */
@@ -240,7 +240,7 @@ def main() -> None:
 \t\t\t\t\t}};
 \t\t\t\t}};
 \t\t\t}};
-\t\t\tbuildConfigurationList = {proj_cfg_list} /* Build configuration list for PBXProject "Splat" */;
+\t\t\tbuildConfigurationList = {proj_cfg_list} /* Build configuration list for PBXProject "Carnet" */;
 \t\t\tcompatibilityVersion = "Xcode 14.0";
 \t\t\tdevelopmentRegion = en;
 \t\t\thasScannedForEncodings = 0;
@@ -253,7 +253,7 @@ def main() -> None:
 \t\t\tprojectDirPath = "";
 \t\t\tprojectRoot = "";
 \t\t\ttargets = (
-\t\t\t\t{target} /* Splat */,
+\t\t\t\t{target} /* Carnet */,
 \t\t\t);
 \t\t}};
 /* End PBXProject section */
@@ -287,7 +287,7 @@ def main() -> None:
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-\t\t{proj_cfg_list} /* Build configuration list for PBXProject "Splat" */ = {{
+\t\t{proj_cfg_list} /* Build configuration list for PBXProject "Carnet" */ = {{
 \t\t\tisa = XCConfigurationList;
 \t\t\tbuildConfigurations = (
 \t\t\t\t{proj_debug} /* Debug */,
@@ -296,7 +296,7 @@ def main() -> None:
 \t\t\tdefaultConfigurationIsVisible = 0;
 \t\t\tdefaultConfigurationName = Release;
 \t\t}};
-\t\t{tgt_cfg_list} /* Build configuration list for PBXNativeTarget "Splat" */ = {{
+\t\t{tgt_cfg_list} /* Build configuration list for PBXNativeTarget "Carnet" */ = {{
 \t\t\tisa = XCConfigurationList;
 \t\t\tbuildConfigurations = (
 \t\t\t\t{tgt_debug} /* Debug */,
@@ -310,7 +310,7 @@ def main() -> None:
 \trootObject = {project} /* Project object */;
 }}
 """
-    out = ROOT / "Splat.xcodeproj" / "project.pbxproj"
+    out = ROOT / "Carnet.xcodeproj" / "project.pbxproj"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text)
     print("wrote", out)

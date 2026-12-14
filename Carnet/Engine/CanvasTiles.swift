@@ -21,7 +21,7 @@ struct CanvasTiles {
         rows = (height + side - 1) / side
     }
 
-    // Bounding box of the oriented contact ellipse in SplatCore.h, including
+    // Bounding box of the oriented contact ellipse in CarnetCore.h, including
     // the displaced centre when shading with the side or dragging a wet nib.
     /// `pencilHardness`: a graded pencil's hardness (pencilDabGraded), nil
     /// for the pencil before grades and the eraser end.
@@ -53,7 +53,7 @@ struct CanvasTiles {
         case .oil:
             extent = SIMD2(repeating: radius * 1.42 + 3)
         case .sponge:
-            // inkSpongeRadius() in SplatCore.h.
+            // inkSpongeRadius() in CarnetCore.h.
             extent = SIMD2(repeating: max(radius, 1) + 0.65)
         }
         return PixelRect(x0: max(0, Int(floor(centre.x - extent.x))),
@@ -146,9 +146,9 @@ struct DabBins {
 //   * Damp: no surface water, fibres still wet. Only the coarse moisture
 //     field updates, on slow steps.
 // Tiles not listed in a pass are walls for that pass. Feedback (one byte
-// per dispatched tile, SPLAT_TILE_*) arrives when the frame slot is reused.
+// per dispatched tile, CARNET_TILE_*) arrives when the frame slot is reused.
 final class InkScheduler {
-    // Feedback bits, as SPLAT_TILE_* in SplatTypes.h (this file also builds
+    // Feedback bits, as CARNET_TILE_* in CarnetTypes.h (this file also builds
     // without the C header for the Linux stroke tests).
     static let wet: UInt8 = 1
     static let flowing: UInt8 = 2

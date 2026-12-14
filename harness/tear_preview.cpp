@@ -1,4 +1,4 @@
-// The torn edge (splat::tearLeft, as k_tear runs it), on a sheet torn
+// The torn edge (carnet::tearLeft, as k_tear runs it), on a sheet torn
 // along two pulls: writes tear.ppm (what is left, over a dark ground) and
 // a crop at 4x to the directory given as the first argument; the tear
 // scale is the second (1 when left out).
@@ -39,7 +39,7 @@ int main(int argc, char** argv)
             int y1 = std::min(H, int(std::ceil(std::fmax(a.y, b.y) + reach)) + 1);
             for (int y = y0; y < y1; ++y)
                 for (int x = x0; x < x1; ++x) {
-                    float l = splat::tearLeft(float2{(x + 0.5f) * inv, (y + 0.5f) * inv}, a * inv, b * inv);
+                    float l = carnet::tearLeft(float2{(x + 0.5f) * inv, (y + 0.5f) * inv}, a * inv, b * inv);
                     ++evals;
                     float& o = left[y * W + x];
                     if (l < o) o = l;

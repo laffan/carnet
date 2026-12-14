@@ -1,7 +1,7 @@
 // harness_simd.h
 //
-// Stand-in for <simd/simd.h> and Metal's vector types when SplatTypes.h /
-// SplatCore.h are compiled as C++ on Linux. Clang's ext_vector_type is the
+// Stand-in for <simd/simd.h> and Metal's vector types when CarnetTypes.h /
+// CarnetCore.h are compiled as C++ on Linux. Clang's ext_vector_type is the
 // same vector extension Metal and Apple's simd library are built on, so
 // swizzles, component-wise operators and 16-byte float3 alignment behave the
 // same way.

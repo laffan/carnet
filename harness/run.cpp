@@ -79,23 +79,23 @@ int main(int argc, char** argv)
 
     Engine e;
     e.init(W, H, surface, 264.0f / 25.4f * density, density);
-    // Tuning: SPLAT_SWIRL overrides the strength of eddies in standing ink.
-    if (getenv("SPLAT_SWIRL")) e.U.surface.swirl = float(atof(getenv("SPLAT_SWIRL")));
-    if (getenv("SPLAT_FEATHER")) e.U.surface.feather = float(atof(getenv("SPLAT_FEATHER")));
-    // SPLAT_DRY_K scales every drying rate (Renderer's dry-time slider);
+    // Tuning: CARNET_SWIRL overrides the strength of eddies in standing ink.
+    if (getenv("CARNET_SWIRL")) e.U.surface.swirl = float(atof(getenv("CARNET_SWIRL")));
+    if (getenv("CARNET_FEATHER")) e.U.surface.feather = float(atof(getenv("CARNET_FEATHER")));
+    // CARNET_DRY_K scales every drying rate (Renderer's dry-time slider);
     // as Renderer.redrawDryingFactor, drying is sped up on denser canvases
-    // and magnified crops so ink stays wet as long as at 1x (SPLAT_RAW_DRY=1
+    // and magnified crops so ink stays wet as long as at 1x (CARNET_RAW_DRY=1
     // leaves it out).
-    float dryK = getenv("SPLAT_DRY_K") ? float(atof(getenv("SPLAT_DRY_K"))) : 1.0f;
-    if (!getenv("SPLAT_RAW_DRY")) dryK *= redrawDryingFactor(density, scale / density);
-    e.U.surface = SplatSurfaceDrying(e.U.surface, dryK);
+    float dryK = getenv("CARNET_DRY_K") ? float(atof(getenv("CARNET_DRY_K"))) : 1.0f;
+    if (!getenv("CARNET_RAW_DRY")) dryK *= redrawDryingFactor(density, scale / density);
+    e.U.surface = CarnetSurfaceDrying(e.U.surface, dryK);
     if (cropped) {
         e.U.paperOrigin = simd_float2{cropX, cropY} * density;
         e.paperInit();
     }
 
     int frames = 0;
-    std::vector<SplatDab> dabs;
+    std::vector<CarnetDab> dabs;
     bool inkMixes = false;
     std::vector<uint8_t> strokeOrigin;   // tiles wet or damp when the ink stroke began
     while (r.more()) {
@@ -111,7 +111,7 @@ int main(int argc, char** argv)
         int32_t count = r.i32();
         dabs.resize(size_t(count));
         for (int i = 0; i < count; ++i) {
-            SplatDab& d = dabs[size_t(i)];
+            CarnetDab& d = dabs[size_t(i)];
             d.pos = simd_float2{r.f32(), r.f32()};
             d.dir = simd_float2{r.f32(), r.f32()};
             d.azimuth = simd_float2{r.f32(), r.f32()};
@@ -128,57 +128,57 @@ int main(int argc, char** argv)
         e.U.tool.presence = presence;
         // Not in the .dabs format: the app's default; a sponge's softness
         // travels in the presence field.
-        e.U.tool.paintDensity = tool == SPLAT_TOOL_SPONGE ? presence : 0.5f;
+        e.U.tool.paintDensity = tool == CARNET_TOOL_SPONGE ? presence : 0.5f;
         e.U.tool.color = simd_float4{cr, cg, cb, 1.0f};
         // Not in the .dabs format either: the sponge's outline.
-        e.U.tool.shape = getenv("SPLAT_SPONGE_SHAPE") ? float(atof(getenv("SPLAT_SPONGE_SHAPE"))) : 0.0f;
+        e.U.tool.shape = getenv("CARNET_SPONGE_SHAPE") ? float(atof(getenv("CARNET_SPONGE_SHAPE"))) : 0.0f;
         // Bristles follow the brush's size on the paper.
         e.U.tool.bristles = std::max(16.0f, std::min(radius * scale / density * 0.5f, 80.0f));
 
         if (flags & 4) e.dryAll();
         if (surfaceChange >= 0) {
             e.setSurface(surfaceChange);
-            e.U.surface = SplatSurfaceDrying(e.U.surface, dryK);
+            e.U.surface = CarnetSurfaceDrying(e.U.surface, dryK);
         }
 
-        if (tool == SPLAT_TOOL_PENCIL) {
+        if (tool == CARNET_TOOL_PENCIL) {
             e.pencil(dabs);
-        } else if (tool == SPLAT_TOOL_INK) {
+        } else if (tool == CARNET_TOOL_INK) {
             // As Renderer: the brush lays its own ink, and once it reaches
             // ink or paint that was there when the stroke began, or
             // water-soluble pencil, its tip mixes with wet ink and drags
             // paint for the rest of the stroke.
             if ((flags & 1) && !dabs.empty()) {
-                e.oilBrushLoad(dabs[0], load, SPLAT_EXCHANGE_INK);
+                e.oilBrushLoad(dabs[0], load, CARNET_EXCHANGE_INK);
                 inkMixes = false;
                 strokeOrigin = e.trackedWithHalo(time);
                 e.stirTiles = strokeOrigin;   // as Renderer: bit 31 of the tile bins
             }
             e.inkDeposit(dabs, time);
-            for (const SplatDab& d : dabs) {
+            for (const CarnetDab& d : dabs) {
                 Rect r = e.dabRect({d}, radius * scale * 1.42f + 3.0f);
                 for (int y = r.y0; y < r.y1 && !inkMixes; y += 2)
                     for (int x = r.x0; x < r.x1 && !inkMixes; x += 2)
                         inkMixes = e.oil.read(x, y).w > 0.0f || strokeOrigin[size_t(e.tileOf(x, y))]
                                    || (e.soluble.read(x, y).x > 0.0f && e.surf.read(x, y).x > 0.0f);
-                if (inkMixes) e.brushDab(d, SPLAT_EXCHANGE_INK, time);
+                if (inkMixes) e.brushDab(d, CARNET_EXCHANGE_INK, time);
             }
-        } else if (tool == SPLAT_TOOL_SPONGE) {
+        } else if (tool == CARNET_TOOL_SPONGE) {
             // As Renderer: the sponge drinks wet ink, then smears wet ink and
             // paint and smudges pencil, starting clean each stroke.
-            if ((flags & 1) && !dabs.empty()) e.oilBrushLoad(dabs[0], load, SPLAT_EXCHANGE_SPONGE);
+            if ((flags & 1) && !dabs.empty()) e.oilBrushLoad(dabs[0], load, CARNET_EXCHANGE_SPONGE);
             e.inkDeposit(dabs, time);
-            for (const SplatDab& d : dabs) e.brushDab(d, SPLAT_EXCHANGE_SPONGE, time);
-        } else if (tool == SPLAT_TOOL_OIL) {
+            for (const CarnetDab& d : dabs) e.brushDab(d, CARNET_EXCHANGE_SPONGE, time);
+        } else if (tool == CARNET_TOOL_OIL) {
             // As Renderer: a stroke that resumes part-way loads what was left.
             if ((flags & 1) && !dabs.empty())
                 e.oilBrushLoad(dabs[0], load * std::min(1.0f, dabs[0].reservoir / std::max(load, 0.05f)));
-            for (const SplatDab& d : dabs) e.oilDab(d, time);
+            for (const CarnetDab& d : dabs) e.oilDab(d, time);
         }
         e.inkFrame(time);
 
         ++frames;
-        if (getenv("SPLAT_STATS") && frames % 30 == 0) {
+        if (getenv("CARNET_STATS") && frames % 30 == 0) {
             float maxH = 0, sumH = 0, maxM = 0; long wetN = 0;
             for (int y = 0; y < e.H; ++y) for (int x = 0; x < e.W; ++x) {
                 float h = e.ink.read(x, y).w, m = e.moistureAt(x, y);
@@ -188,7 +188,7 @@ int main(int argc, char** argv)
             fprintf(stderr, "f%5d wet=%7ld meanH=%.3f maxH=%.3f maxM=%.3f fineTiles=%ld coarseTiles=%ld\n", frames, wetN,
                     wetN ? sumH / wetN : 0.0f, maxH, maxM, e.fineTileSteps, e.coarseTileSteps);
         }
-        if (snap >= 0 && getenv("SPLAT_RAW")) {
+        if (snap >= 0 && getenv("CARNET_RAW")) {
             // Stain and suspended pigment sums, as greys, for tuning.
             std::vector<uint8_t> g(size_t(W) * H * 3);
             for (int y = 0; y < e.H; ++y) for (int x = 0; x < e.W; ++x) {
@@ -199,7 +199,7 @@ int main(int argc, char** argv)
             }
             writePPM(prefix + "_raw" + std::to_string(snap) + ".ppm", W, H, g);
         }
-        if (snap >= 0 && getenv("SPLAT_STAINF")) {
+        if (snap >= 0 && getenv("CARNET_STAINF")) {
             // Stain sum and suspended pigment sum as raw floats (analysis).
             std::vector<float> f(size_t(e.W) * e.H * 2);
             for (int y = 0; y < e.H; ++y) for (int x = 0; x < e.W; ++x) {
@@ -211,7 +211,7 @@ int main(int argc, char** argv)
             fwrite(f.data(), sizeof(float), f.size(), fp);
             fclose(fp);
         }
-        if (snap >= 0 && getenv("SPLAT_CSTATS")) {
+        if (snap >= 0 && getenv("CARNET_CSTATS")) {
             std::vector<float> cs;
             for (int y = 0; y < e.H; ++y) for (int x = 0; x < e.W; ++x) {
                 simd_float4 v = e.ink.read(x, y);
@@ -228,7 +228,7 @@ int main(int argc, char** argv)
             std::string path = prefix + "_" + std::to_string(snap) + ".ppm";
             writePPM(path, W, H, rgb);
             fprintf(stderr, "frame %d: wrote %s\n", frames, path.c_str());
-            if (getenv("SPLAT_EXPORT")) {
+            if (getenv("CARNET_EXPORT")) {
                 std::vector<uint8_t> rgba;
                 e.compositeClear(rgba);
                 std::string pam = prefix + "_" + std::to_string(snap) + "_clear.pam";

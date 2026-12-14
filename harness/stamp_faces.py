@@ -20,7 +20,7 @@ def font(size):
 a = Image.new("L", (S, S), 0); d = ImageDraw.Draw(a)
 d.ellipse([60, 60, 740, 740], outline=255, width=26)
 d.ellipse([130, 130, 670, 670], outline=255, width=10)
-d.text((400, 330), "SPLAT", font=font(150), fill=255, anchor="mm")
+d.text((400, 330), "CARNET", font=font(105), fill=255, anchor="mm")
 pts = []
 for i in range(10):
     r = 120 if i % 2 == 0 else 50

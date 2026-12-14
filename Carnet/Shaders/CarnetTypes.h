@@ -1,18 +1,18 @@
-// SplatTypes.h
+// CarnetTypes.h
 //
 // Data layouts shared by three compilers:
-//   * Swift (through Splat-Bridging-Header.h, plain C)
+//   * Swift (through Carnet-Bridging-Header.h, plain C)
 //   * Metal Shading Language (Kernels.metal)
-//   * the C++ verification harness in /harness (SPLAT_HARNESS defined)
+//   * the C++ verification harness in /harness (CARNET_HARNESS defined)
 //
 // Keep this file plain C: no C++ features, no arrays inside structs (Swift
 // imports those as tuples), and only simd_* vector types so that the memory
 // layout is identical on the CPU and the GPU.
 
-#ifndef SPLAT_TYPES_H
-#define SPLAT_TYPES_H
+#ifndef CARNET_TYPES_H
+#define CARNET_TYPES_H
 
-#if defined(SPLAT_HARNESS)
+#if defined(CARNET_HARNESS)
 #include "harness_simd.h"
 #else
 #include <simd/simd.h>
@@ -22,50 +22,50 @@
 // Constants
 // ---------------------------------------------------------------------------
 
-#define SPLAT_TOOL_INK      0
-#define SPLAT_TOOL_PENCIL   1
-#define SPLAT_TOOL_OIL      2
-#define SPLAT_TOOL_SPONGE   3   // drinks wet ink (k_inkDeposit), smears ink, paint and pencil
+#define CARNET_TOOL_INK      0
+#define CARNET_TOOL_PENCIL   1
+#define CARNET_TOOL_OIL      2
+#define CARNET_TOOL_SPONGE   3   // drinks wet ink (k_inkDeposit), smears ink, paint and pencil
 
-#define SPLAT_SURFACE_FLAT        0
-#define SPLAT_SURFACE_GRAPH       1
-#define SPLAT_SURFACE_WATERCOLOR  2
-#define SPLAT_SURFACE_DOT         3   // graph paper's stock, dot grid
+#define CARNET_SURFACE_FLAT        0
+#define CARNET_SURFACE_GRAPH       1
+#define CARNET_SURFACE_WATERCOLOR  2
+#define CARNET_SURFACE_DOT         3   // graph paper's stock, dot grid
 // Or'd into any of the above: the same texture on nearly black slate stock.
-#define SPLAT_SURFACE_DARK_BIT    16
-#define SPLAT_SURFACE_TEXTURE(k)  ((k) & 15)
-#define SPLAT_SURFACE_IS_DARK(k)  (((k) & SPLAT_SURFACE_DARK_BIT) != 0)
+#define CARNET_SURFACE_DARK_BIT    16
+#define CARNET_SURFACE_TEXTURE(k)  ((k) & 15)
+#define CARNET_SURFACE_IS_DARK(k)  (((k) & CARNET_SURFACE_DARK_BIT) != 0)
 // Or'd in: a paper set in the canvas settings (Tint, Texture, Pattern),
 // its fields packed in the bits above. The low bits still name the
 // nearest of the four papers (flat, or watercolour for a rough texture),
 // which the dry-time table goes by.
-#define SPLAT_SURFACE_CUSTOM_BIT  32
-#define SPLAT_SURFACE_IS_CUSTOM(k) (((k) & SPLAT_SURFACE_CUSTOM_BIT) != 0)
+#define CARNET_SURFACE_CUSTOM_BIT  32
+#define CARNET_SURFACE_IS_CUSTOM(k) (((k) & CARNET_SURFACE_CUSTOM_BIT) != 0)
 // Texture 0 (smooth bristol) .. 127 (cold-press watercolour).
-#define SPLAT_SURFACE_GRAIN(k)    (((k) >> 6) & 127)
-// SPLAT_PATTERN_*, printed on the stock.
-#define SPLAT_SURFACE_PATTERN(k)  (((k) >> 13) & 7)
+#define CARNET_SURFACE_GRAIN(k)    (((k) >> 6) & 127)
+// CARNET_PATTERN_*, printed on the stock.
+#define CARNET_SURFACE_PATTERN(k)  (((k) >> 13) & 7)
 // Pattern spacing step 0..31: 0.5x * 8^(step / 30), so step 10 is 1x.
-#define SPLAT_SURFACE_SPACING(k)  (((k) >> 16) & 31)
+#define CARNET_SURFACE_SPACING(k)  (((k) >> 16) & 31)
 // Tint: hue 0..63 round the colour wheel, strength 0 (none) .. 15.
-#define SPLAT_SURFACE_HUE(k)      (((k) >> 21) & 63)
-#define SPLAT_SURFACE_TINT(k)     (((k) >> 27) & 15)
+#define CARNET_SURFACE_HUE(k)      (((k) >> 21) & 63)
+#define CARNET_SURFACE_TINT(k)     (((k) >> 27) & 15)
 
-#define SPLAT_PATTERN_NONE        0
-#define SPLAT_PATTERN_GRID        1   // quarter-inch graph rule
-#define SPLAT_PATTERN_DOT         2   // 5 mm dot grid
-#define SPLAT_PATTERN_LINES       3   // ruled lines, 7 mm apart
-#define SPLAT_PATTERN_ISOMETRIC   4   // triangles: vertical rule and rules at 30 degrees
+#define CARNET_PATTERN_NONE        0
+#define CARNET_PATTERN_GRID        1   // quarter-inch graph rule
+#define CARNET_PATTERN_DOT         2   // 5 mm dot grid
+#define CARNET_PATTERN_LINES       3   // ruled lines, 7 mm apart
+#define CARNET_PATTERN_ISOMETRIC   4   // triangles: vertical rule and rules at 30 degrees
 
 // Simulation / dirty-region tile edge in pixels. Kernels that run over tile
-// lists use one threadgroup of SPLAT_TILE_SIZE x SPLAT_TILE_SIZE per tile.
-#define SPLAT_TILE_SIZE     16
+// lists use one threadgroup of CARNET_TILE_SIZE x CARNET_TILE_SIZE per tile.
+#define CARNET_TILE_SIZE     16
 
 // Resolution of the oil brush paint buffer (brush-local space).
-#define SPLAT_BRUSH_RES     128
+#define CARNET_BRUSH_RES     128
 
 // Fine pixels per coarse ink cell. A 16 px tile holds 4 x 4 coarse cells.
-#define SPLAT_INK_COARSE    4
+#define CARNET_INK_COARSE    4
 
 // Resource binding slots shared by Kernels.metal and Renderer.swift.
 #define TEX_PAPER       0   // r = relief height, g = absorbency, b = albedo shading, a = printed rule
@@ -102,7 +102,7 @@
 #define TEX_PIECE_TEAR  28  // k_placePiece, k_tear: r = how much of the piece is left after tearing (1: all)
 #define TEX_PIECE_OIL   29  // wet paint, still workable: rgb = colour x volume, a = volume
 #define TEX_STAMP_FACE  30  // k_stamp: r = the stamp's rubber (1: raised, takes ink), face pixels
-// k_composite in a layered scrap (SPLAT_COMPOSITE_LAYERS): the other layers,
+// k_composite in a layered scrap (CARNET_COMPOSITE_LAYERS): the other layers,
 // flattened, sRGB with premultiplied alpha. They share their slots with
 // two piece textures, which k_composite never binds.
 #define TEX_LAYERS_UNDER 22
@@ -111,43 +111,43 @@
 #define BUF_UNIFORMS    0
 #define BUF_DABS        1
 #define BUF_TILES       2   // tile xy packed in a uint; dab kernels pair xy with a dab bit mask
-#define BUF_WET_FLAGS   3   // one byte per dispatched tile (see SPLAT_TILE_*)
+#define BUF_WET_FLAGS   3   // one byte per dispatched tile (see CARNET_TILE_*)
 #define BUF_TILE_DT     4   // float per canvas tile: seconds advanced this pass, 0 = not simulated
-#define BUF_PIECE       5   // SplatPieceUniforms
+#define BUF_PIECE       5   // CarnetPieceUniforms
 #define BUF_COUNT       6   // k_liftPiece: atomic count of lifted pixels that hold marks
-#define BUF_TEAR        7   // SplatTearUniforms
-#define BUF_PIECE_WARP  8   // SplatPieceWarp
-#define BUF_STAMP       9   // SplatStampUniforms
+#define BUF_TEAR        7   // CarnetTearUniforms
+#define BUF_PIECE_WARP  8   // CarnetPieceWarp
+#define BUF_STAMP       9   // CarnetStampUniforms
 
 // Per-tile feedback from the ink passes.
-#define SPLAT_TILE_WET      1   // surface water remains
-#define SPLAT_TILE_FLOWING  2   // carried by flow or a wet front advanced: step at full rate
-#define SPLAT_TILE_MOIST    4   // fibres still damp (coarse field)
-#define SPLAT_TILE_CHANGED  8   // something visible changed: recomposite
+#define CARNET_TILE_WET      1   // surface water remains
+#define CARNET_TILE_FLOWING  2   // carried by flow or a wet front advanced: step at full rate
+#define CARNET_TILE_MOIST    4   // fibres still damp (coarse field)
+#define CARNET_TILE_CHANGED  8   // something visible changed: recomposite
 
-// k_oilBrushLoad / k_oilBrush / k_oilCanvas modes (SplatUniforms.flags)
-#define SPLAT_EXCHANGE_OIL  0   // oil brush: paint + carried ink
-#define SPLAT_EXCHANGE_INK  1   // ink brush: mixes wet ink, drags wet paint
-#define SPLAT_EXCHANGE_SPONGE 2 // sponge: smears wet ink and paint, smudges pencil
+// k_oilBrushLoad / k_oilBrush / k_oilCanvas modes (CarnetUniforms.flags)
+#define CARNET_EXCHANGE_OIL  0   // oil brush: paint + carried ink
+#define CARNET_EXCHANGE_INK  1   // ink brush: mixes wet ink, drags wet paint
+#define CARNET_EXCHANGE_SPONGE 2 // sponge: smears wet ink and paint, smudges pencil
 
-// k_composite modes (SplatUniforms.flags)
-#define SPLAT_COMPOSITE_VIEW   0   // on the current paper
-#define SPLAT_COMPOSITE_CLEAR  1   // on flat white, alpha = paint covering the paper (export)
-#define SPLAT_COMPOSITE_PAPER  2   // the current paper alone, as if every layer were empty (move preview)
+// k_composite modes (CarnetUniforms.flags)
+#define CARNET_COMPOSITE_VIEW   0   // on the current paper
+#define CARNET_COMPOSITE_CLEAR  1   // on flat white, alpha = paint covering the paper (export)
+#define CARNET_COMPOSITE_PAPER  2   // the current paper alone, as if every layer were empty (move preview)
 // Or'ed with VIEW or PAPER for a layered scrap (one opened from a PSD): the
 // open layer's marks as CLEAR makes them, laid as a transparent export
-// lays them (ImageExport.whiteToAlpha) at SplatUniforms.layerOpacity,
+// lays them (ImageExport.whiteToAlpha) at CarnetUniforms.layerOpacity,
 // between the paper's colour with the layers under it (TEX_LAYERS_UNDER)
 // and the layers over it (TEX_LAYERS_OVER). With PAPER: the paper and the
 // layers under the open one only (the move preview's still part).
-#define SPLAT_COMPOSITE_LAYERS 4
-#define SPLAT_COMPOSITE_MODE(flags) ((flags) & 3)
+#define CARNET_COMPOSITE_LAYERS 4
+#define CARNET_COMPOSITE_MODE(flags) ((flags) & 3)
 
-#define SPLAT_KERNEL_FLAG_FULL 1
+#define CARNET_KERNEL_FLAG_FULL 1
 
-// k_dryAll modes (SplatUniforms.flags)
-#define SPLAT_DRY_ALL       0   // wet paint and ink dry
-#define SPLAT_DRY_INK_ONLY  1   // only the ink dries; wet paint stays wet (the scissors, placing)
+// k_dryAll modes (CarnetUniforms.flags)
+#define CARNET_DRY_ALL       0   // wet paint and ink dry
+#define CARNET_DRY_INK_ONLY  1   // only the ink dries; wet paint stays wet (the scissors, placing)
 
 // ---------------------------------------------------------------------------
 // One brush/pencil contact sample on the stroke path, in canvas pixels.
@@ -166,7 +166,7 @@ typedef struct {
     float strokeTime;       // seconds since the stroke began
     float travel;           // canvas pixels travelled since the stroke began
     float pad1;
-} SplatDab;                 // 64 bytes
+} CarnetDab;                 // 64 bytes
 
 // ---------------------------------------------------------------------------
 // Physical description of a drawing surface.
@@ -192,7 +192,7 @@ typedef struct {
     float feather;          // how strongly the fibres steer wet fronts and ink in water (branching)
     float padS1;
     float padS2;
-} SplatSurfaceParams;       // 80 bytes
+} CarnetSurfaceParams;       // 80 bytes
 
 // ---------------------------------------------------------------------------
 // The active tool.
@@ -201,7 +201,7 @@ typedef struct {
     simd_float4 color;      // linear-light RGB reflectance, a = 1
     float radius;           // maximum contact radius in canvas pixels
     float load;             // 0..1 ink / paint carried by the brush
-    int   kind;             // SPLAT_TOOL_*
+    int   kind;             // CARNET_TOOL_*
     float bristles;         // oil: number of bristles across the brush
     float water;            // ink: 0 = straight ink .. 1 = very dilute wash; pencil: 1 = water-soluble lead
     float presence;         // ink: 0 = smooth film .. 1 = strong hair marks
@@ -209,10 +209,10 @@ typedef struct {
     float shape;            // sponge: outline, 0 = roughly round, 1 = roughly square, 2 = torn
     float erase;            // 1: the pencil and ink take away instead of laying down, the oil brush carries solvent
     float padT1;
-    float hardness;         // pencil grade, 0 = 8B .. 1 = 6H (splat::pencilGrade); below 0 the pencil
+    float hardness;         // pencil grade, 0 = 8B .. 1 = 6H (carnet::pencilGrade); below 0 the pencil
                             // as it was before grades (strokes older versions recorded)
     float padT3;
-} SplatToolParams;          // 64 bytes
+} CarnetToolParams;          // 64 bytes
 
 // ---------------------------------------------------------------------------
 // Uniform block passed (setBytes) to every compute kernel.
@@ -222,23 +222,23 @@ typedef struct {
     simd_int2 rectOrigin;   // origin of the dispatch rectangle
     simd_int2 rectSize;     // size of the dispatch rectangle
     int   dabCount;         // dabs in the dab buffer (batched tools)
-    int   surfaceKind;      // SPLAT_SURFACE_*
+    int   surfaceKind;      // CARNET_SURFACE_*
     float time;             // document seconds (turns the eddies in standing ink)
     float dt;               // seconds represented by this dispatch
     float pxPerMM;          // canvas pixels per millimetre of "paper"
     float seed;             // random seed for this dispatch
     simd_float4 light;      // xyz = unit vector towards the key light
-    SplatSurfaceParams surface;
-    SplatToolParams tool;
-    SplatDab dab;           // the single dab for per-dab kernels (oil)
+    CarnetSurfaceParams surface;
+    CarnetToolParams tool;
+    CarnetDab dab;           // the single dab for per-dab kernels (oil)
     int   tileCount;        // number of tiles in the tile list
     int   flags;            // kernel specific
     int   coarseW;          // coarse ink grid size
     int   coarseH;
     simd_float2 paperOrigin; // canvas pixel offset of this canvas on the sheet
-    float layerOpacity;     // k_composite with SPLAT_COMPOSITE_LAYERS: the open layer's opacity
+    float layerOpacity;     // k_composite with CARNET_COMPOSITE_LAYERS: the open layer's opacity
     float patternFade;      // k_paperInit: how faint the paper's printed pattern is (0 = as printed, 1 = gone)
-} SplatUniforms;            // 288 bytes
+} CarnetUniforms;            // 288 bytes
 
 // ---------------------------------------------------------------------------
 // Uniforms for drawing the composited canvas into the view.
@@ -289,16 +289,16 @@ typedef struct {
     float guide;             // 1: a guide is shown
     float guideOpacity;
     simd_float2 turnPivot;
-    // The floating piece's colour and repeats, as SplatPieceUniforms'.
+    // The floating piece's colour and repeats, as CarnetPieceUniforms'.
     simd_float4 pieceTint;
     simd_float2 pieceStepX;
     float pieceHue;
     float pieceWarp;
     simd_int4 pieceGrid;
     simd_float2 pieceStepY;
-    float pieceJitter;       // the copies' random turns and sizes, as SplatPieceUniforms' jitter
+    float pieceJitter;       // the copies' random turns and sizes, as CarnetPieceUniforms' jitter
     float pieceJitterReach;
-} SplatDisplayUniforms;      // 256 bytes
+} CarnetDisplayUniforms;      // 256 bytes
 
 // ---------------------------------------------------------------------------
 // A piece being lifted or placed (k_liftPiece, k_pieceFromImage,
@@ -315,14 +315,14 @@ typedef struct {
     int   image;             // 1: only TEX_PIECE_BASE holds anything (a pasted image)
     // Where it is placed or shown (k_placePiece, k_pieceRaster): its
     // colour turned by `hue` (turns) and tinted (rgb sRGB, a = how far),
-    // see splat::pieceAdjusted; and repeated in a grid of copies,
+    // see carnet::pieceAdjusted; and repeated in a grid of copies,
     // columns grid.x...grid.z and rows grid.y...grid.w, copy (i, j) laid
     // i * stepX + j * stepY piece pixels from the piece, plus its offset
-    // in SplatPieceWarp when `warp` > 0 (the longest offset, piece pixels;
-    // see splat::pieceCopiesAt; grid all zero: the piece alone). Each
+    // in CarnetPieceWarp when `warp` > 0 (the longest offset, piece pixels;
+    // see carnet::pieceCopiesAt; grid all zero: the piece alone). Each
     // copy may also be turned, sized and tinted at random: `jitter` is
     // seed * 4 + flags (1 turned, 2 sized; 0 with no seed: none, see
-    // splat::pieceCopyJitter, and SplatPieceWarp for the turns' pivot,
+    // carnet::pieceCopyJitter, and CarnetPieceWarp for the turns' pivot,
     // how far they size and the tints), and `jitterReach` how far past
     // its box a copy so turned and sized can reach (piece pixels).
     simd_float4 tint;
@@ -333,27 +333,27 @@ typedef struct {
     simd_float2 stepY;
     float jitter;
     float jitterReach;
-} SplatPieceUniforms;        // 112 bytes
+} CarnetPieceUniforms;        // 112 bytes
 
 // How the copies differ from one another (BUF_PIECE_WARP, and buffer 1
 // of f_display). `offset`: each copy's offset from its place on the grid
 // (piece pixels), row by row from the grid's first column and row, read
 // only when the piece's `warp` is above zero. The rest is read only when
-// the piece's `jitter` is set (see splat::pieceCopyJitter): `pivot`, the
+// the piece's `jitter` is set (see carnet::pieceCopyJitter): `pivot`, the
 // piece pixel each copy turns and sizes about (the middle of the frame
 // the copies are spaced by); `scale`, how much larger or smaller a copy
 // may be (a share of its size, Scale); and `tints`, the first
 // `tintCount` of which the copies pick from at random (Tint; rgb sRGB,
-// w how far, as SplatPieceUniforms' tint; none: each keeps the piece's).
-#define SPLAT_PIECE_COPIES_MAX 400
-#define SPLAT_PIECE_TINTS_MAX 16
+// w how far, as CarnetPieceUniforms' tint; none: each keeps the piece's).
+#define CARNET_PIECE_COPIES_MAX 400
+#define CARNET_PIECE_TINTS_MAX 16
 typedef struct {
-    simd_float2 offset[SPLAT_PIECE_COPIES_MAX];
-    simd_float4 tints[SPLAT_PIECE_TINTS_MAX];
+    simd_float2 offset[CARNET_PIECE_COPIES_MAX];
+    simd_float4 tints[CARNET_PIECE_TINTS_MAX];
     simd_float2 pivot;
     float scale;
     int   tintCount;
-} SplatPieceWarp;            // 3472 bytes
+} CarnetPieceWarp;            // 3472 bytes
 
 // ---------------------------------------------------------------------------
 // The tear tool (k_tear): one stretch of a pull from a to b (x, y and the
@@ -367,12 +367,12 @@ typedef struct {
     float unit;
     float scale;      // size of the edge's wander and fibres (1: as usual)
     simd_int4 rect;
-} SplatTearUniforms;          // 64 bytes
+} CarnetTearUniforms;          // 64 bytes
 
 // ---------------------------------------------------------------------------
 // A rubber stamp pressed on the page (k_stamp). Canvas pixel p -> face
 // pixel (dot(axisX, p - center), dot(axisY, p - center)) + size / 2, as for
-// a piece; the face is TEX_STAMP_FACE. See splat::stampPrint for the look.
+// a piece; the face is TEX_STAMP_FACE. See carnet::stampPrint for the look.
 // ---------------------------------------------------------------------------
 typedef struct {
     simd_float2 center;      // canvas pixels: the middle of the face
@@ -387,18 +387,18 @@ typedef struct {
     float faceScale;         // face pixels per reference pixel
     float stampPad0;
     float stampPad1;
-} SplatStampUniforms;        // 80 bytes
+} CarnetStampUniforms;        // 80 bytes
 
 // ---------------------------------------------------------------------------
 // Default tuning. Used by Swift and by the harness; never by Metal code.
 // ---------------------------------------------------------------------------
 #if !defined(__METAL_VERSION__)
 
-static inline SplatSurfaceParams SplatPaperSurface(int kind)
+static inline CarnetSurfaceParams CarnetPaperSurface(int kind)
 {
-    SplatSurfaceParams p;
-    kind = SPLAT_SURFACE_TEXTURE(kind);   // dark stock handles like light
-    if (kind == SPLAT_SURFACE_DOT || kind == SPLAT_SURFACE_GRAPH) {
+    CarnetSurfaceParams p;
+    kind = CARNET_SURFACE_TEXTURE(kind);   // dark stock handles like light
+    if (kind == CARNET_SURFACE_DOT || kind == CARNET_SURFACE_GRAPH) {
         // Uncoated 90 gsm paper: smooth, thirsty, fibrous. Ink feathers a
         // little, soaks in fast and leaves a damp halo.
         p.relief          = 0.30f;
@@ -415,7 +415,7 @@ static inline SplatSurfaceParams SplatPaperSurface(int kind)
         p.moistureEvap    = 0.30f;
         p.mottle          = 0.75f;
         p.edgeTexture     = 0.60f;
-    } else if (kind == SPLAT_SURFACE_WATERCOLOR) {
+    } else if (kind == CARNET_SURFACE_WATERCOLOR) {
         // 300 gsm cold-press cotton: strong tooth, internally sized so it
         // drinks water but holds it near the surface.
         p.relief          = 1.00f;
@@ -462,15 +462,15 @@ static inline SplatSurfaceParams SplatPaperSurface(int kind)
 
 // The paper's physics. A paper set in the canvas settings handles as the
 // bristol and the cold-press sheet mixed by its texture.
-static inline SplatSurfaceParams SplatDefaultSurface(int kind)
+static inline CarnetSurfaceParams CarnetDefaultSurface(int kind)
 {
-    if (!SPLAT_SURFACE_IS_CUSTOM(kind)) return SplatPaperSurface(kind);
-    SplatSurfaceParams a = SplatPaperSurface(SPLAT_SURFACE_FLAT);
-    SplatSurfaceParams b = SplatPaperSurface(SPLAT_SURFACE_WATERCOLOR);
-    float t = (float)SPLAT_SURFACE_GRAIN(kind) / 127.0f;
+    if (!CARNET_SURFACE_IS_CUSTOM(kind)) return CarnetPaperSurface(kind);
+    CarnetSurfaceParams a = CarnetPaperSurface(CARNET_SURFACE_FLAT);
+    CarnetSurfaceParams b = CarnetPaperSurface(CARNET_SURFACE_WATERCOLOR);
+    float t = (float)CARNET_SURFACE_GRAIN(kind) / 127.0f;
     float* pa = (float*)&a;
     const float* pb = (const float*)&b;
-    for (unsigned i = 0; i < sizeof(SplatSurfaceParams) / sizeof(float); ++i) pa[i] += (pb[i] - pa[i]) * t;
+    for (unsigned i = 0; i < sizeof(CarnetSurfaceParams) / sizeof(float); ++i) pa[i] += (pb[i] - pa[i]) * t;
     return a;
 }
 
@@ -482,7 +482,7 @@ static inline SplatSurfaceParams SplatDefaultSurface(int kind)
 // stays deep keeps spilling. Measured on a broad water stroke (k from 1
 // down to 0.02), its widest wet area then stays within -15% .. +50% of
 // the natural one; with frontRate = k it covered the whole test canvas.
-static inline SplatSurfaceParams SplatSurfaceDrying(SplatSurfaceParams p, float k)
+static inline CarnetSurfaceParams CarnetSurfaceDrying(CarnetSurfaceParams p, float k)
 {
     p.evaporation  *= k;
     p.absorbency   *= k;
@@ -496,4 +496,4 @@ static inline SplatSurfaceParams SplatSurfaceDrying(SplatSurfaceParams p, float 
 
 #endif // !__METAL_VERSION__
 
-#endif // SPLAT_TYPES_H
+#endif // CARNET_TYPES_H

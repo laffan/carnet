@@ -4,7 +4,9 @@
 // scraps. A notebook is a list of pages of one size; a scrap is a single
 // drawing of any size. Every drawing (a page or a scrap) is four files in
 // Application Support/Drawings, named by its id:
-//   <id>.splat  the recorded strokes (StrokeDocument.encoded)
+//   <id>.carnet the recorded strokes (StrokeDocument.encoded); drawings
+//               saved before the app was renamed from Splat have <id>.splat,
+//               renamed to <id>.carnet when the library opens
 //   <id>.json   name, canvas size and last edit, so the list opens
 //               without reading the strokes
 //   <id>.jpg    a thumbnail of the canvas
@@ -102,8 +104,8 @@ final class DocumentLibrary {
     private var order: [UUID] = []
 
     private let folder: URL
-    private let queue = DispatchQueue(label: "splat.documents", qos: .utility)
-    private let canvasQueue = DispatchQueue(label: "splat.documents.canvas", qos: .utility)
+    private let queue = DispatchQueue(label: "io.natelaffan.carnetpaint.documents", qos: .utility)
+    private let canvasQueue = DispatchQueue(label: "io.natelaffan.carnetpaint.documents.canvas", qos: .utility)
     private(set) var entries: [Entry] = []
 
     init() {
@@ -112,10 +114,24 @@ final class DocumentLibrary {
             ?? FileManager.default.temporaryDirectory
         folder = base.appendingPathComponent("Drawings", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        Self.renameLegacyStrokes(in: folder)
         if let data = try? Data(contentsOf: orderURL), let ids = try? JSONDecoder().decode([UUID].self, from: data) {
             order = ids
         }
         reload()
+    }
+
+    /// Drawings saved while the app was called Splat keep their strokes in
+    /// <id>.splat. Each is renamed to <id>.carnet (the file inside is the
+    /// same format), unless a .carnet for that id is already there.
+    private static func renameLegacyStrokes(in folder: URL) {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for old in files where old.pathExtension == "splat" {
+            let new = old.deletingPathExtension().appendingPathExtension("carnet")
+            guard !fm.fileExists(atPath: new.path) else { continue }
+            try? fm.moveItem(at: old, to: new)
+        }
     }
 
     private var orderURL: URL { folder.appendingPathComponent("order.json") }
@@ -130,7 +146,7 @@ final class DocumentLibrary {
         let decoder = JSONDecoder()
         entries = files.filter { $0.pathExtension == "json" }.compactMap { f in
             guard let data = try? Data(contentsOf: f), let e = try? decoder.decode(Entry.self, from: data),
-                  FileManager.default.fileExists(atPath: url(e.id, "splat").path) else { return nil }
+                  FileManager.default.fileExists(atPath: url(e.id, "carnet").path) else { return nil }
             return e
         }
         entries.sort { $0.modified > $1.modified }
@@ -230,7 +246,7 @@ final class DocumentLibrary {
     /// thumbnail; save the page first if it is open). `done` (main queue)
     /// gets the copy's id, or nil if the page could not be read.
     func duplicatePage(_ page: UUID, then done: @escaping (UUID?) -> Void) {
-        let source = url(page, "splat")
+        let source = url(page, "carnet")
         queue.async {
             // A canvas being written for the page lands first.
             self.canvasQueue.sync {}
@@ -259,7 +275,7 @@ final class DocumentLibrary {
     /// cleared by its renderer). Its saved canvas and thumbnail go.
     /// `done` (main queue) learns whether it was cleared.
     func clearPage(_ page: UUID, then done: @escaping (Bool) -> Void) {
-        let source = url(page, "splat")
+        let source = url(page, "carnet")
         queue.async {
             self.canvasQueue.sync {}
             let doc = (try? Data(contentsOf: source)).flatMap { try? StrokeDocument.decode($0) }
@@ -535,7 +551,7 @@ final class DocumentLibrary {
 
     /// Bytes of the drawing's strokes on disk.
     func fileSize(_ id: UUID) -> Int {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: url(id, "splat").path)
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url(id, "carnet").path)
         return (attrs?[.size] as? NSNumber)?.intValue ?? 0
     }
 
@@ -551,7 +567,7 @@ final class DocumentLibrary {
             return ["notebook", "cover.png", "cover"].reduce(0) { $0 + size(url(id, $1)) }
                 + n.pages.reduce(0) { $0 + bytesOnDisk($1) }
         }
-        let own = ["splat", "json", "jpg", "canvas"].reduce(0) { $0 + size(url(id, $1)) }
+        let own = ["carnet", "json", "jpg", "canvas"].reduce(0) { $0 + size(url(id, $1)) }
         if let s = stack(id) {
             return own + size(url(id, "layers"))
                 + s.layerIDs.reduce(0) { $0 + bytesOnDisk($1) + size(layerPictureURL($1)) }
@@ -561,7 +577,7 @@ final class DocumentLibrary {
 
     /// When a drawing's files were last written (its strokes), or nil.
     func strokesWritten(_ id: UUID) -> Date? {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: url(id, "splat").path)
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url(id, "carnet").path)
         return attrs?[.modificationDate] as? Date
     }
 
@@ -603,7 +619,7 @@ final class DocumentLibrary {
         } else {
             rebuildItems()
         }
-        let strokesURL = url(doc.id, "splat"), infoURL = url(doc.id, "json")
+        let strokesURL = url(doc.id, "carnet"), infoURL = url(doc.id, "json")
         queue.async {
             try? data.write(to: strokesURL, options: .atomic)
             if let info = try? JSONEncoder().encode(entry) { try? info.write(to: infoURL, options: .atomic) }
@@ -703,7 +719,7 @@ final class DocumentLibrary {
     /// canvas if one was saved (Renderer.open checks it is of these strokes).
     func open(_ id: UUID, progress: @escaping (Double) -> Void,
               completion: @escaping (StrokeDocument?, CanvasSnapshot?) -> Void) {
-        let source = url(id, "splat")
+        let source = url(id, "carnet")
         let name = entries.first { $0.id == id }?.name
         queue.async {
             // A canvas being written for this drawing lands first.
@@ -747,7 +763,7 @@ final class DocumentLibrary {
         }
         entries.removeAll { $0.id == id }
         rebuildItems()
-        let urls = ["splat", "json", "jpg"].map { url(id, $0) }
+        let urls = ["carnet", "json", "jpg"].map { url(id, $0) }
         let canvas = url(id, "canvas")
         queue.async { for u in urls { try? FileManager.default.removeItem(at: u) } }
         canvasQueue.async { try? FileManager.default.removeItem(at: canvas) }

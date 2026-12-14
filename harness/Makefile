@@ -1,4 +1,4 @@
-# Verification harness for the Splat paint engine (Linux, clang + Swift).
+# Verification harness for the Carnet paint engine (Linux, clang + Swift).
 #
 #   make check     strict syntax/type check of Kernels.metal against a mock
 #                  metal_stdlib (catches C++-level mistakes, not Metal-only rules)
@@ -13,8 +13,8 @@
 
 SWIFTC   ?= swiftc
 CXX      := clang++
-SHADERS  := ../Splat/Shaders
-CXXFLAGS := -std=c++17 -O2 -fopenmp -DSPLAT_HARNESS -flax-vector-conversions=none \
+SHADERS  := ../Carnet/Shaders
+CXXFLAGS := -std=c++17 -O2 -fopenmp -DCARNET_HARNESS -flax-vector-conversions=none \
             -Wall -Wextra -Wno-unused-parameter -I. -I$(SHADERS)
 BUILD    := build
 SCENARIOS := ink wash pencil oil mixed interact blend
@@ -27,11 +27,11 @@ all: $(BUILD)/run $(BUILD)/strokegen
 $(BUILD):
 	mkdir -p $(BUILD)/out
 
-$(BUILD)/run: run.cpp engine.cpp engine.h $(SHADERS)/SplatCore.h $(SHADERS)/SplatCompat.h $(SHADERS)/SplatTypes.h | $(BUILD)
+$(BUILD)/run: run.cpp engine.cpp engine.h $(SHADERS)/CarnetCore.h $(SHADERS)/CarnetCompat.h $(SHADERS)/CarnetTypes.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) run.cpp engine.cpp -o $@
 
-$(BUILD)/strokegen: strokegen/main.swift ../Splat/Engine/StrokeEngine.swift ../Splat/Engine/StrokeDocument.swift | $(BUILD)
-	$(SWIFTC) -O ../Splat/Engine/StrokeEngine.swift ../Splat/Engine/StrokeDocument.swift strokegen/main.swift -o $@
+$(BUILD)/strokegen: strokegen/main.swift ../Carnet/Engine/StrokeEngine.swift ../Carnet/Engine/StrokeDocument.swift | $(BUILD)
+	$(SWIFTC) -O ../Carnet/Engine/StrokeEngine.swift ../Carnet/Engine/StrokeDocument.swift strokegen/main.swift -o $@
 
 check:
 	$(CXX) -std=c++17 -fsyntax-only -x c++ -D__METAL_VERSION__=300 -flax-vector-conversions=none \
@@ -43,19 +43,19 @@ check:
 	    $(SHADERS)/*.h $(SHADERS)/*.metal || (echo "a Metal type name used as a variable"; false)
 	@echo "Metal names: OK"
 
-$(BUILD)/media_test: media_test.cpp engine.cpp engine.h $(SHADERS)/SplatCore.h $(SHADERS)/SplatCompat.h $(SHADERS)/SplatTypes.h | $(BUILD)
+$(BUILD)/media_test: media_test.cpp engine.cpp engine.h $(SHADERS)/CarnetCore.h $(SHADERS)/CarnetCompat.h $(SHADERS)/CarnetTypes.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) media_test.cpp engine.cpp -o $@
 
-$(BUILD)/erase_test: erase_test.cpp engine.cpp engine.h $(SHADERS)/SplatCore.h $(SHADERS)/SplatCompat.h $(SHADERS)/SplatTypes.h | $(BUILD)
+$(BUILD)/erase_test: erase_test.cpp engine.cpp engine.h $(SHADERS)/CarnetCore.h $(SHADERS)/CarnetCompat.h $(SHADERS)/CarnetTypes.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) erase_test.cpp engine.cpp -o $@
 
-$(BUILD)/place_test: place_test.cpp engine.cpp engine.h $(SHADERS)/SplatCore.h $(SHADERS)/SplatCompat.h $(SHADERS)/SplatTypes.h | $(BUILD)
+$(BUILD)/place_test: place_test.cpp engine.cpp engine.h $(SHADERS)/CarnetCore.h $(SHADERS)/CarnetCompat.h $(SHADERS)/CarnetTypes.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) place_test.cpp engine.cpp -o $@
 
-STROKE_TEST_SRC := ../Splat/Engine/StrokeEngine.swift ../Splat/Engine/CanvasTiles.swift \
-                   ../Splat/Engine/ImageExport.swift ../Splat/Engine/StrokeDocument.swift
+STROKE_TEST_SRC := ../Carnet/Engine/StrokeEngine.swift ../Carnet/Engine/CanvasTiles.swift \
+                   ../Carnet/Engine/ImageExport.swift ../Carnet/Engine/StrokeDocument.swift
 
-$(BUILD)/pencil_preview: pencil_preview.cpp engine.cpp engine.h $(SHADERS)/SplatCore.h $(SHADERS)/SplatCompat.h $(SHADERS)/SplatTypes.h | $(BUILD)
+$(BUILD)/pencil_preview: pencil_preview.cpp engine.cpp engine.h $(SHADERS)/CarnetCore.h $(SHADERS)/CarnetCompat.h $(SHADERS)/CarnetTypes.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) pencil_preview.cpp engine.cpp -o $@
 
 # The pencil's grades side by side (8B to 6H, and the pencil before
@@ -66,7 +66,7 @@ pencil: $(BUILD)/pencil_preview
 	$(BUILD)/pencil_preview $(BUILD)/out 0
 	python3 topng.py $(BUILD)/out
 
-$(BUILD)/stamp_preview: stamp_preview.cpp engine.cpp engine.h $(SHADERS)/SplatCore.h $(SHADERS)/SplatCompat.h $(SHADERS)/SplatTypes.h | $(BUILD)
+$(BUILD)/stamp_preview: stamp_preview.cpp engine.cpp engine.h $(SHADERS)/CarnetCore.h $(SHADERS)/CarnetCompat.h $(SHADERS)/CarnetTypes.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) stamp_preview.cpp engine.cpp -o $@
 
 # Rubber stamps pressed with little, some and full ink, three faces, on
@@ -83,16 +83,16 @@ $(BUILD)/stroke_test: stroke_test/main.swift $(STROKE_TEST_SRC) | $(BUILD)
 $(BUILD)/style_test: style_test/main.swift $(STROKE_TEST_SRC) | $(BUILD)
 	$(SWIFTC) -O $(STROKE_TEST_SRC) style_test/main.swift -o $@
 
-PSD_SRC := ../Splat/Engine/PSDCodec.c ../Splat/Engine/PSDCodec.h
+PSD_SRC := ../Carnet/Engine/PSDCodec.c ../Carnet/Engine/PSDCodec.h
 
 # The PSD reader and writer, with the address and undefined-behaviour
 # sanitizers where the compiler has them (gcc does here; clang's runtime
 # may be missing).
 $(BUILD)/psd_test: psd_test/main.c $(PSD_SRC) | $(BUILD)
 	gcc -std=gnu11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-unused-parameter \
-	    -I../Splat/Engine ../Splat/Engine/PSDCodec.c psd_test/main.c -lz -lm -o $@ 2>/dev/null || \
+	    -I../Carnet/Engine ../Carnet/Engine/PSDCodec.c psd_test/main.c -lz -lm -o $@ 2>/dev/null || \
 	clang -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
-	    -I../Splat/Engine ../Splat/Engine/PSDCodec.c psd_test/main.c -lz -lm -o $@
+	    -I../Carnet/Engine ../Carnet/Engine/PSDCodec.c psd_test/main.c -lz -lm -o $@
 
 psd: $(BUILD)/psd_test
 	$(BUILD)/psd_test

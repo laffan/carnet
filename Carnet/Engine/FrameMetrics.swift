@@ -1,17 +1,17 @@
-// Opt-in device measurements. Set SPLAT_PROFILE=1 in the Xcode Run scheme.
+// Opt-in device measurements. Set CARNET_PROFILE=1 in the Xcode Run scheme.
 import Foundation
 import Metal
 import QuartzCore
 
 final class FrameMetrics {
     static func configured() -> FrameMetrics? {
-        ProcessInfo.processInfo.environment["SPLAT_PROFILE"] == "1" ? FrameMetrics() : nil
+        ProcessInfo.processInfo.environment["CARNET_PROFILE"] == "1" ? FrameMetrics() : nil
     }
 
     // Pen-down times follow edits on the main thread until a drawable is
     // presented. Timing aggregation runs off the input and Metal callbacks.
     var touchdowns: [Double] = []
-    private let queue = DispatchQueue(label: "org.splatpaint.frame-metrics")
+    private let queue = DispatchQueue(label: "io.natelaffan.carnetpaint.frame-metrics")
     private var cpu: [Double] = [], gpu: [Double] = [], firstMark: [Double] = []
     private var busy = 0, peakBytes = 0
     private var reportPending = false
@@ -59,7 +59,7 @@ final class FrameMetrics {
                 func percentile(_ p: Double) -> Double { sorted[Int(ceil(p * Double(sorted.count))) - 1] }
                 return String(format: "%.2f/%.2f ms", percentile(0.5), percentile(0.95))
             }
-            print("Splat profile | \(self.cpu.count) submissions | p50/p95 CPU encode \(percentiles(self.cpu))" +
+            print("Carnet profile | \(self.cpu.count) submissions | p50/p95 CPU encode \(percentiles(self.cpu))" +
                   " | GPU \(percentiles(self.gpu)) | first mark \(percentiles(self.firstMark)) (\(self.firstMark.count) touches)" +
                   " | GPU-busy refreshes \(self.busy) | peak Metal allocation \(self.peakBytes / 1048576) MiB")
             self.cpu.removeAll(keepingCapacity: true)

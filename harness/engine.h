@@ -1,12 +1,12 @@
 // engine.h - CPU mirror of Kernels.metal, for verifying the paint physics
-// on Linux. Every kernel has a function here calling the same SplatCore.h
+// on Linux. Every kernel has a function here calling the same CarnetCore.h
 // functions; only texture access differs. Ink textures emulate the GPU's
 // RGBA16F storage, including the dithered rounding, and inkFrame() mirrors
 // InkScheduler (Renderer.swift) so tile walls and slow steps are exercised.
 
 #pragma once
 
-#include "SplatCore.h"
+#include "CarnetCore.h"
 #include <vector>
 #include <cstdint>
 
@@ -31,7 +31,7 @@ struct Engine {
     int W = 0, H = 0;           // canvas
     int CW = 0, CH = 0;         // coarse ink grid
     int TX = 0, TY = 0;         // 16 px tiles
-    SplatUniforms U{};          // canvas-wide fields kept here
+    CarnetUniforms U{};          // canvas-wide fields kept here
     Tex4 paper, base, surf, oil, ink, inkNext, stain, lead, soluble;
     Tex4 cWater, cPaper, cField, cFieldNext;
     Tex4 brushA, brushB, brushInkA, brushInkB, brushLeadA, brushLeadB;
@@ -60,18 +60,18 @@ struct Engine {
     void paperInit();
     void canvasClear();
     void setSurface(int surfaceKind);
-    void pencil(const std::vector<SplatDab>& dabs);
-    void inkDeposit(const std::vector<SplatDab>& dabs, double now = 0);
+    void pencil(const std::vector<CarnetDab>& dabs);
+    void inkDeposit(const std::vector<CarnetDab>& dabs, double now = 0);
     // Tiles where the current ink stroke may stir the puddle (wet when it
     // began, as Renderer's inkStrokeOrigin); empty: nowhere, as a stroke
     // on dry paper. beginInkStroke() takes them from what is wet now.
     std::vector<uint8_t> stirTiles;
     void beginInkStroke(double now) { stirTiles = trackedWithHalo(now); }
-    void oilBrushLoad(const SplatDab& first, float load, int mode = SPLAT_EXCHANGE_OIL);
-    void brushDab(const SplatDab& d, int mode, double now = 0);    // k_oilBrush + k_oilCanvas (oil, ink or sponge)
-    void oilDab(const SplatDab& d, double now = 0) { brushDab(d, SPLAT_EXCHANGE_OIL, now); }
-    void solventDab(const SplatDab& d);                             // k_solvent
-    // inkOnly: SPLAT_DRY_INK_ONLY (wet paint stays wet).
+    void oilBrushLoad(const CarnetDab& first, float load, int mode = CARNET_EXCHANGE_OIL);
+    void brushDab(const CarnetDab& d, int mode, double now = 0);    // k_oilBrush + k_oilCanvas (oil, ink or sponge)
+    void oilDab(const CarnetDab& d, double now = 0) { brushDab(d, CARNET_EXCHANGE_OIL, now); }
+    void solventDab(const CarnetDab& d);                             // k_solvent
+    // inkOnly: CARNET_DRY_INK_ONLY (wet paint stays wet).
     void dryAll(bool inkOnly = false);
     void composite(std::vector<uint8_t>& rgb) const;
     // Transparent export: composite on flat white, then white-to-alpha.
@@ -84,8 +84,8 @@ struct Engine {
     // marks composited on white slide by (dx, dy) over the paper alone.
     void movePreview(int dx, int dy, std::vector<uint8_t>& rgb) const;
     // The scissors and pasted images (Renderer: lift, place). A piece
-    // (splat::Piece layers, "zero is empty") and how it maps to the canvas.
-    struct PieceTex { Tex4 base, surf, stain, lead, oil; SplatPieceUniforms P{}; SplatPieceWarp W{}; };
+    // (carnet::Piece layers, "zero is empty") and how it maps to the canvas.
+    struct PieceTex { Tex4 base, surf, stain, lead, oil; CarnetPieceUniforms P{}; CarnetPieceWarp W{}; };
     // k_liftPiece over the box at (x0, y0) of mask's size: Dry first, as
     // the renderer does (wetPaint: only the ink dries, as for drawings
     // made since wet paint stays wet). Returns the lifted pixels that hold
@@ -99,8 +99,8 @@ struct Engine {
     // k_placePiece over the whole canvas.
     void placePiece(const PieceTex& piece, bool wetPaint = false);
     // k_stamp over the whole canvas: `face` (r = rubber, face pixels) pressed
-    // as S says (see SplatStampUniforms).
-    void stamp(const Tex4& face, const SplatStampUniforms& S);
+    // as S says (see CarnetStampUniforms).
+    void stamp(const Tex4& face, const CarnetStampUniforms& S);
 
     // Ink passes over explicit tiles (tileDt must be set for them).
     void inkFine(const std::vector<int>& tiles, std::vector<uint8_t>& flags);
@@ -118,8 +118,8 @@ struct Engine {
     std::vector<uint8_t> trackedWithHalo(double now) const;
 
     // Helpers
-    Rect dabRect(const std::vector<SplatDab>& dabs, float reach) const;
+    Rect dabRect(const std::vector<CarnetDab>& dabs, float reach) const;
     bool inside(int x, int y) const { return x >= 0 && y >= 0 && x < W && y < H; }
-    int tileOf(int x, int y) const { return (y / SPLAT_TILE_SIZE) * TX + x / SPLAT_TILE_SIZE; }
+    int tileOf(int x, int y) const { return (y / CARNET_TILE_SIZE) * TX + x / CARNET_TILE_SIZE; }
     float4 store16(float4 v, int x, int y, uint32_t salt) const;   // RGBA16F write emulation
 };

@@ -1,6 +1,6 @@
-// SplatCompat.h
+// CarnetCompat.h
 //
-// Lets SplatCore.h compile unchanged as Metal Shading Language and as C++
+// Lets CarnetCore.h compile unchanged as Metal Shading Language and as C++
 // (clang, ext_vector_type) so the paint physics can be run and inspected on
 // the CPU by the harness in /harness.
 //
@@ -13,8 +13,8 @@
 //   * no lambdas, no recursion, no pointers, no vector comparisons
 //   * floating literals carry an f suffix
 
-#ifndef SPLAT_COMPAT_H
-#define SPLAT_COMPAT_H
+#ifndef CARNET_COMPAT_H
+#define CARNET_COMPAT_H
 
 #if defined(__METAL_VERSION__)
 
@@ -24,7 +24,7 @@ using namespace metal;
 #define SPL_CONSTANT constant
 #define SPL_INLINE   inline
 
-namespace splat {
+namespace carnet {
 
 SPL_INLINE float2 toF2(int2 v)  { return float2(v); }
 SPL_INLINE float2 toF2(uint2 v) { return float2(v); }
@@ -36,21 +36,21 @@ SPL_INLINE uint2  toU2(int2 v)   { return uint2(v); }
 // before this rounding is unbiased whatever the texture write path does.
 SPL_INLINE float4 roundHalf(float4 v) { return float4(half4(v)); }
 
-} // namespace splat
+} // namespace carnet
 
 #else // ------------------------------------------------------------- C++ --
 
-#include "SplatTypes.h"
+#include "CarnetTypes.h"
 
 #define SPL_CONSTANT static const
 #define SPL_INLINE   inline
 
 typedef unsigned int uint;
 
-// harness_simd.h (included via SplatTypes.h) defines float2/3/4, int2,
+// harness_simd.h (included via CarnetTypes.h) defines float2/3/4, int2,
 // uint2 ... as clang ext_vector_type, which is what Metal vectors are.
 
-namespace splat {
+namespace carnet {
 
 SPL_INLINE float2 toF2(int2 v)  { return __builtin_convertvector(v, float2); }
 SPL_INLINE float2 toF2(uint2 v) { return __builtin_convertvector(v, float2); }
@@ -133,14 +133,14 @@ SPL_INLINE float distance(float2 a, float2 b) { return length(a - b); }
 SPL_INLINE float2 normalize(float2 v) { return v * rsqrt(dot(v, v)); }
 SPL_INLINE float3 normalize(float3 v) { return v * rsqrt(dot(v, v)); }
 
-} // namespace splat
+} // namespace carnet
 
 #endif // __METAL_VERSION__
 
 // ---------------------------------------------------------------------------
 // Constructors shared by both languages.
 // ---------------------------------------------------------------------------
-namespace splat {
+namespace carnet {
 
 SPL_INLINE float2 f2(float x, float y) { float2 r; r.x = x; r.y = y; return r; }
 SPL_INLINE float3 f3(float x, float y, float z) { float3 r; r.x = x; r.y = y; r.z = z; return r; }
@@ -154,6 +154,6 @@ SPL_INLINE float3 lerp(float3 a, float3 b, float t) { return a + (b - a) * t; }
 SPL_INLINE float4 lerp(float4 a, float4 b, float t) { return a + (b - a) * t; }
 SPL_INLINE float  sq(float x) { return x * x; }
 
-} // namespace splat
+} // namespace carnet
 
-#endif // SPLAT_COMPAT_H
+#endif // CARNET_COMPAT_H

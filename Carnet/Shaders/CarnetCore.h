@@ -1,4 +1,4 @@
-// SplatCore.h
+// CarnetCore.h
 //
 // The paint engine's physics, written once and compiled twice:
 //   * by the Metal compiler for the iPad (Kernels.metal includes this file)
@@ -6,7 +6,7 @@
 //     the very same functions on the CPU and writes images of test strokes.
 //
 // Everything here is a pure function of values: the kernels gather texels,
-// call into this file, and write the results back. See SplatCompat.h for
+// call into this file, and write the results back. See CarnetCompat.h for
 // the language subset that keeps both compilers happy.
 //
 // Model overview
@@ -28,13 +28,13 @@
 // THIRD_PARTY_NOTICES.md). Inks mix by adding optical density, which is
 // what transparent dyes physically do.
 
-#ifndef SPLAT_CORE_H
-#define SPLAT_CORE_H
+#ifndef CARNET_CORE_H
+#define CARNET_CORE_H
 
-#include "SplatTypes.h"
-#include "SplatCompat.h"
+#include "CarnetTypes.h"
+#include "CarnetCompat.h"
 
-namespace splat {
+namespace carnet {
 
 SPL_CONSTANT float PI_F = 3.14159265f;
 
@@ -337,13 +337,13 @@ SPL_INLINE float3 hueColor(float h)
 // cotton sheet's with its texture, light or slate, then tinted.
 SPL_INLINE float3 customPaperWhite(int kind)
 {
-    float t = float(SPLAT_SURFACE_GRAIN(kind)) / 127.0f;
-    bool dark = SPLAT_SURFACE_IS_DARK(kind);
+    float t = float(CARNET_SURFACE_GRAIN(kind)) / 127.0f;
+    bool dark = CARNET_SURFACE_IS_DARK(kind);
     float3 c = dark ? lerp(f3(0.145f, 0.157f, 0.173f), f3(0.157f, 0.157f, 0.165f), t)
                     : lerp(f3(0.976f, 0.976f, 0.966f), f3(0.965f, 0.950f, 0.912f), t);
-    float k = float(SPLAT_SURFACE_TINT(kind)) / 15.0f;
+    float k = float(CARNET_SURFACE_TINT(kind)) / 15.0f;
     if (k > 0.0f) {
-        float3 hue = hueColor(float(SPLAT_SURFACE_HUE(kind)) / 64.0f);
+        float3 hue = hueColor(float(CARNET_SURFACE_HUE(kind)) / 64.0f);
         // Light stock takes the hue as a wash (pastel at full strength);
         // slate takes a cast of it.
         c = dark ? lerp(c, c * 0.55f + hue * 0.20f, k)
@@ -354,25 +354,25 @@ SPL_INLINE float3 customPaperWhite(int kind)
 
 SPL_INLINE float3 paperWhite(int kind)
 {
-    if (SPLAT_SURFACE_IS_CUSTOM(kind)) return customPaperWhite(kind);
-    int t = SPLAT_SURFACE_TEXTURE(kind);
-    if (SPLAT_SURFACE_IS_DARK(kind)) {
+    if (CARNET_SURFACE_IS_CUSTOM(kind)) return customPaperWhite(kind);
+    int t = CARNET_SURFACE_TEXTURE(kind);
+    if (CARNET_SURFACE_IS_DARK(kind)) {
         // Nearly black slate grey; the cotton sheet a touch warmer.
-        if (t == SPLAT_SURFACE_WATERCOLOR) return srgbToLinear(f3(0.157f, 0.157f, 0.165f));
+        if (t == CARNET_SURFACE_WATERCOLOR) return srgbToLinear(f3(0.157f, 0.157f, 0.165f));
         return srgbToLinear(f3(0.145f, 0.157f, 0.173f));
     }
-    if (t == SPLAT_SURFACE_GRAPH || t == SPLAT_SURFACE_DOT) return srgbToLinear(f3(0.984f, 0.984f, 0.976f));
-    if (t == SPLAT_SURFACE_WATERCOLOR) return srgbToLinear(f3(0.965f, 0.950f, 0.912f));
+    if (t == CARNET_SURFACE_GRAPH || t == CARNET_SURFACE_DOT) return srgbToLinear(f3(0.984f, 0.984f, 0.976f));
+    if (t == CARNET_SURFACE_WATERCOLOR) return srgbToLinear(f3(0.965f, 0.950f, 0.912f));
     return srgbToLinear(f3(0.976f, 0.976f, 0.966f));
 }
 
 // Linear reflectance of the bare paper from the stored shade and rule.
 SPL_INLINE float3 paperAlbedo(int kind, float shade, float line)
 {
-    bool dot = SPLAT_SURFACE_IS_CUSTOM(kind) ? SPLAT_SURFACE_PATTERN(kind) == SPLAT_PATTERN_DOT
-                                             : SPLAT_SURFACE_TEXTURE(kind) == SPLAT_SURFACE_DOT;
+    bool dot = CARNET_SURFACE_IS_CUSTOM(kind) ? CARNET_SURFACE_PATTERN(kind) == CARNET_PATTERN_DOT
+                                             : CARNET_SURFACE_TEXTURE(kind) == CARNET_SURFACE_DOT;
     float3 rule;
-    if (SPLAT_SURFACE_IS_DARK(kind)) {
+    if (CARNET_SURFACE_IS_DARK(kind)) {
         // Printed lighter than the slate, and quieter than on white.
         rule = dot ? srgbToLinear(f3(0.36f, 0.38f, 0.41f))
                    : srgbToLinear(f3(0.24f, 0.33f, 0.42f));
@@ -498,12 +498,12 @@ SPL_INLINE PaperSample paperWatercolor(float2 p, float mm)
 SPL_INLINE float paperSizing(int kind, float2 p, float mm)
 {
     float scale;
-    if (SPLAT_SURFACE_IS_CUSTOM(kind)) {
-        scale = 2.6f + 0.6f * float(SPLAT_SURFACE_GRAIN(kind)) / 127.0f;
+    if (CARNET_SURFACE_IS_CUSTOM(kind)) {
+        scale = 2.6f + 0.6f * float(CARNET_SURFACE_GRAIN(kind)) / 127.0f;
     } else {
-        kind = SPLAT_SURFACE_TEXTURE(kind);
-        scale = kind == SPLAT_SURFACE_WATERCOLOR ? 3.2f
-              : (kind == SPLAT_SURFACE_GRAPH || kind == SPLAT_SURFACE_DOT ? 1.8f : 2.6f);
+        kind = CARNET_SURFACE_TEXTURE(kind);
+        scale = kind == CARNET_SURFACE_WATERCOLOR ? 3.2f
+              : (kind == CARNET_SURFACE_GRAPH || kind == CARNET_SURFACE_DOT ? 1.8f : 2.6f);
     }
     float n = fbm(p / (scale * mm), 3, 131U) + 0.35f * fbm(p / (0.7f * mm), 2, 137U);
     return clamp(n * 2.2f, -1.0f, 1.0f);
@@ -521,10 +521,10 @@ SPL_INLINE float paperRule(float d, float pitch, float halfWidth)
 // the same rules as the graph and dot papers, spaced `spacing` times.
 SPL_INLINE float paperPattern(int pattern, float spacing, float2 p, float mm)
 {
-    if (pattern == SPLAT_PATTERN_NONE) return 0.0f;
+    if (pattern == CARNET_PATTERN_NONE) return 0.0f;
     float gl = fbm(p / (0.3f * mm), 2, 71U);
     float halfWidth = 0.085f * mm;
-    if (pattern == SPLAT_PATTERN_DOT) {
+    if (pattern == CARNET_PATTERN_DOT) {
         float pitch = 5.0f * mm * spacing;
         float2 gp = (fract(p / pitch + f2(0.37f, 0.61f)) - float2(0.5f)) * pitch;
         float r = 0.24f * mm;
@@ -532,11 +532,11 @@ SPL_INLINE float paperPattern(int pattern, float spacing, float2 p, float mm)
         return saturate(spot * (0.85f + 0.2f * gl)) * 0.9f;
     }
     float line;
-    if (pattern == SPLAT_PATTERN_GRID) {
+    if (pattern == CARNET_PATTERN_GRID) {
         float pitch = 6.35f * mm * spacing;
         float2 q = p + f2(0.37f, 0.61f) * pitch;
         line = max(paperRule(q.x, pitch, halfWidth), paperRule(q.y, pitch, halfWidth));
-    } else if (pattern == SPLAT_PATTERN_LINES) {
+    } else if (pattern == CARNET_PATTERN_LINES) {
         float pitch = 7.1f * mm * spacing;
         line = paperRule(p.y + 0.61f * pitch, pitch, halfWidth);
     } else {
@@ -557,7 +557,7 @@ SPL_INLINE float paperPattern(int pattern, float spacing, float2 p, float mm)
 // the cold-press sheet's as its texture rises, with its pattern printed.
 SPL_INLINE PaperSample paperCustom(int kind, float2 p, float mm)
 {
-    float t = float(SPLAT_SURFACE_GRAIN(kind)) / 127.0f;
+    float t = float(CARNET_SURFACE_GRAIN(kind)) / 127.0f;
     PaperSample s = paperFlat(p, mm);
     if (t > 0.0f) {
         PaperSample w = paperWatercolor(p, mm);
@@ -565,18 +565,18 @@ SPL_INLINE PaperSample paperCustom(int kind, float2 p, float mm)
         s.absorb = mix(s.absorb, w.absorb, t);
         s.shade = mix(s.shade, w.shade, t);
     }
-    float spacing = 0.5f * exp2(float(SPLAT_SURFACE_SPACING(kind)) * 0.1f);
-    s.line = paperPattern(SPLAT_SURFACE_PATTERN(kind), spacing, p, mm);
+    float spacing = 0.5f * exp2(float(CARNET_SURFACE_SPACING(kind)) * 0.1f);
+    s.line = paperPattern(CARNET_SURFACE_PATTERN(kind), spacing, p, mm);
     return s;
 }
 
 SPL_INLINE PaperSample paperSample(int kind, float2 p, float mm)
 {
-    if (SPLAT_SURFACE_IS_CUSTOM(kind)) return paperCustom(kind, p, mm);
-    kind = SPLAT_SURFACE_TEXTURE(kind);
-    if (kind == SPLAT_SURFACE_GRAPH) return paperGraph(p, mm);
-    if (kind == SPLAT_SURFACE_DOT) return paperDot(p, mm);
-    if (kind == SPLAT_SURFACE_WATERCOLOR) return paperWatercolor(p, mm);
+    if (CARNET_SURFACE_IS_CUSTOM(kind)) return paperCustom(kind, p, mm);
+    kind = CARNET_SURFACE_TEXTURE(kind);
+    if (kind == CARNET_SURFACE_GRAPH) return paperGraph(p, mm);
+    if (kind == CARNET_SURFACE_DOT) return paperDot(p, mm);
+    if (kind == CARNET_SURFACE_WATERCOLOR) return paperWatercolor(p, mm);
     return paperFlat(p, mm);
 }
 
@@ -647,7 +647,7 @@ SPL_INLINE float oilReliefMix(float stored, float relief, float laid, float tota
 }
 
 SPL_INLINE float surfaceHeightPx(float paperH, float burnish, float dryH, float oilV, float relief,
-                                 SplatSurfaceParams S)
+                                 CarnetSurfaceParams S)
 {
     float paint = dryH + oilV;
     float hide = saturate(paint * 2.5f);
@@ -656,7 +656,7 @@ SPL_INLINE float surfaceHeightPx(float paperH, float burnish, float dryH, float 
 }
 
 // Height of the ground the ink water flows over, in ink depth units.
-SPL_INLINE float inkTerrain(float paperH, float dryH, float oilV, SplatSurfaceParams S)
+SPL_INLINE float inkTerrain(float paperH, float dryH, float oilV, CarnetSurfaceParams S)
 {
     float paint = dryH + oilV;
     float hide = saturate(paint * 2.5f);
@@ -673,15 +673,15 @@ SPL_INLINE float inkWaterMultiplier(float wash) { return 0.52f + 2.65f * wash; }
 SPL_INLINE float inkPigmentLoad(float wash) { return 0.075f + 0.925f * sq(1.0f - wash); }
 // Liquid a brush carries (0..1): stock ink or clear water, whichever the
 // sliders ask for more of. Load sets how much of that liquid is ink.
-SPL_INLINE float inkLiquid(SplatToolParams T) { return max(saturate(T.load), saturate(T.water)); }
-SPL_INLINE float inkStockShare(SplatToolParams T)
+SPL_INLINE float inkLiquid(CarnetToolParams T) { return max(saturate(T.load), saturate(T.water)); }
+SPL_INLINE float inkStockShare(CarnetToolParams T)
 {
     float l = inkLiquid(T);
     return l > 1e-4f ? saturate(T.load) / l : 0.0f;
 }
 
 // Pigment per unit of water in the brush's own mixture (density units).
-SPL_INLINE float3 inkLoadConcentration(SplatToolParams T)
+SPL_INLINE float3 inkLoadConcentration(CarnetToolParams T)
 {
     float wash = saturate(T.water);
     return inkDensity(T.color.xyz) * (inkPigmentLoad(wash) * inkStockShare(T) / inkWaterMultiplier(wash));
@@ -724,7 +724,7 @@ SPL_INLINE float inkHairs(float across, float seed, float size, float travel)
 // Where a point sits on the ink nib: (along, across) in nib radii. Each
 // stroke's seed sets a slightly different width and belly offset, the way
 // a real brush never forms exactly the same point twice.
-SPL_INLINE float2 inkNibCoords(float2 x, SplatDab d, SplatToolParams T, float resScale, float r)
+SPL_INLINE float2 inkNibCoords(float2 x, CarnetDab d, CarnetToolParams T, float resScale, float r)
 {
     uint s = uint(d.seed * 65535.0f);
     float width = 0.93f + 0.14f * h01(hashU(s + 41U));
@@ -753,7 +753,7 @@ SPL_CONSTANT float INK_SPONGE_FLOOR = 0.04f;   // film it leaves under its holes
 SPL_CONSTANT float INK_SPONGE_WALL  = 0.006f;  // damp paper it leaves under its walls
 
 // Radius of the sponge's contact at pressure p (pixels on the canvas).
-SPL_INLINE float inkSpongeRadius(float p, SplatToolParams T)
+SPL_INLINE float inkSpongeRadius(float p, CarnetToolParams T)
 {
     // A sponge is as wide at a light touch as at a hard one; pressure sets
     // how much it moves (spongePress), not its size.
@@ -775,7 +775,7 @@ SPL_INLINE float spongePress(float p)
 // lies differently each time the sponge is pressed (or the same way when
 // the pattern is kept); T.shape picks a roughly round sponge (0), a
 // roughly square one (1) or a torn piece (2). It stays inside the radius.
-SPL_INLINE float spongeQ(float2 x, SplatDab d, SplatToolParams T)
+SPL_INLINE float spongeQ(float2 x, CarnetDab d, CarnetToolParams T)
 {
     float2 rel = (x - d.pos) / inkSpongeRadius(d.pressure, T);
     float r = length(rel);
@@ -842,7 +842,7 @@ SPL_INLINE float spongePattern(float2 p, float soft, float pr, uint seed)
     return saturate(mix(sea, foam, soft));
 }
 
-SPL_INLINE float spongeFace(float2 x, SplatDab d, SplatToolParams T, SplatSurfaceParams S)
+SPL_INLINE float spongeFace(float2 x, CarnetDab d, CarnetToolParams T, CarnetSurfaceParams S)
 {
     float soft = saturate(T.paintDensity);
     float pr = saturate(d.pressure);
@@ -865,7 +865,7 @@ SPL_INLINE float spongeFace(float2 x, SplatDab d, SplatToolParams T, SplatSurfac
 }
 
 // Ink texel (pigment rgb, water) after a sponge dab at canvas point x.
-SPL_INLINE float4 inkSponge(float2 x, SplatDab d, SplatToolParams T, SplatSurfaceParams S, float4 ink)
+SPL_INLINE float4 inkSponge(float2 x, CarnetDab d, CarnetToolParams T, CarnetSurfaceParams S, float4 ink)
 {
     float h = ink.w;
     float q = spongeQ(x, d, T);
@@ -899,7 +899,7 @@ SPL_INLINE float4 inkBlot(float k, float dt, float4 ink)
 }
 
 // How firmly the sponge touches canvas point x (0..1).
-SPL_INLINE float spongeBear(float2 x, SplatDab d, SplatToolParams T)
+SPL_INLINE float spongeBear(float2 x, CarnetDab d, CarnetToolParams T)
 {
     float q = spongeQ(x, d, T);
     if (q >= 1.0f) return 0.0f;
@@ -910,7 +910,7 @@ SPL_INLINE float spongeBear(float2 x, SplatDab d, SplatToolParams T)
     return (1.0f - smoothstep(mix(0.80f, 0.35f, drag), 1.0f, q)) * spongePress(d.pressure);
 }
 
-SPL_INLINE float spongeContact(float2 x, SplatDab d, SplatToolParams T, SplatSurfaceParams S)
+SPL_INLINE float spongeContact(float2 x, CarnetDab d, CarnetToolParams T, CarnetSurfaceParams S)
 {
     float bear = spongeBear(x, d, T);
     return bear > 0.0f ? bear * spongeFace(x, d, T, S) : 0.0f;
@@ -932,7 +932,7 @@ SPL_INLINE float spongeLeadContact(float bear, float k)
 SPL_CONSTANT float SPONGE_INK_SCRUB = 40.0f;   // per second at full contact
 
 // Share of the stain at x that a sponge dab takes back into a film of depth h.
-SPL_INLINE float spongeScrub(float2 x, SplatDab d, SplatToolParams T, SplatSurfaceParams S, float h)
+SPL_INLINE float spongeScrub(float2 x, CarnetDab d, CarnetToolParams T, CarnetSurfaceParams S, float h)
 {
     float wet = smoothstep(INK_HWET, 0.06f, h);   // up to standing water (INK_STAND_LO)
     if (wet <= 0.0f) return 0.0f;
@@ -942,8 +942,8 @@ SPL_INLINE float spongeScrub(float2 x, SplatDab d, SplatToolParams T, SplatSurfa
 
 // Water and pigment a single ink-brush dab adds at canvas point x.
 // `existing` is the water already there; a soaked spot takes less.
-SPL_INLINE InkDeposit inkBrushDeposit(float2 x, SplatDab d, SplatToolParams T,
-                                      float paperH, float existing, SplatSurfaceParams S)
+SPL_INLINE InkDeposit inkBrushDeposit(float2 x, CarnetDab d, CarnetToolParams T,
+                                      float paperH, float existing, CarnetSurfaceParams S)
 {
     InkDeposit out;
     out.water = 0.0f;
@@ -1015,7 +1015,7 @@ SPL_INLINE InkDeposit inkBrushDeposit(float2 x, SplatDab d, SplatToolParams T,
 
 // Where an ink brush touches at canvas point x: the nib profile of
 // inkBrushDeposit (0..1), used for mixing with wet ink and dragging paint.
-SPL_INLINE float inkBrushContact(float2 x, SplatDab d, SplatToolParams T, SplatSurfaceParams S)
+SPL_INLINE float inkBrushContact(float2 x, CarnetDab d, CarnetToolParams T, CarnetSurfaceParams S)
 {
     float p = saturate(d.pressure);
     float r = max(T.radius * (0.07f + 0.93f * p * (0.75f + 0.25f * p)), 0.8f);
@@ -1031,7 +1031,7 @@ SPL_INLINE float inkBrushContact(float2 x, SplatDab d, SplatToolParams T, SplatS
 // Returns the share of ink left at x after this dab.
 SPL_CONSTANT float INK_ERASE = 3.0f;      // ink taken per unit of contact and travel
 
-SPL_INLINE float inkEraseKeep(float2 x, SplatDab d, SplatToolParams T, SplatSurfaceParams S)
+SPL_INLINE float inkEraseKeep(float2 x, CarnetDab d, CarnetToolParams T, CarnetSurfaceParams S)
 {
     float p = saturate(d.pressure);
     float r = max(T.radius * (0.07f + 0.93f * p * (0.75f + 0.25f * p)), 0.8f);
@@ -1052,7 +1052,7 @@ SPL_INLINE float inkEraseKeep(float2 x, SplatDab d, SplatToolParams T, SplatSurf
 // ---------------------------------------------------------------------------
 //
 // Fine grid (canvas pixels, RGBA16F): water depth h and suspended pigment p.
-// Coarse grid (SPLAT_INK_COARSE px cells): mean water, wet fraction, water
+// Coarse grid (CARNET_INK_COARSE px cells): mean water, wet fraction, water
 // absorbed and paint height per cell, from which the coarse pass derives a
 // smooth velocity field and fibre moisture. Per fine step:
 //   * water and pigment ride the coarse velocity (upwind, conservative);
@@ -1191,7 +1191,7 @@ SPL_INLINE float inkFibre(float2 x, float resScale)
 }
 
 SPL_INLINE InkFine inkFineMake(float4 ink, float4 paper, float4 surf, float4 oil, float4 field,
-                               float dt, float fib, SplatSurfaceParams S)
+                               float dt, float fib, CarnetSurfaceParams S)
 {
     InkFine c;
     c.fib = fib;
@@ -1216,7 +1216,7 @@ SPL_INLINE InkFine inkFineMake(float4 ink, float4 paper, float4 surf, float4 oil
 // than into it: stirring never piles pigment up. The pattern turns over slowly, so ink wanders through
 // the puddle instead of circling one fixed eddy.
 SPL_INLINE float inkSwirlCorner(float2 x, InkFine a, InkFine b, InkFine c, InkFine d, float t,
-                                SplatSurfaceParams S)
+                                CarnetSurfaceParams S)
 {
     float ha = a.dt > 0.0f ? a.h : 0.0f, hb = b.dt > 0.0f ? b.h : 0.0f;
     float hc = c.dt > 0.0f ? c.h : 0.0f, hd = d.dt > 0.0f ? d.h : 0.0f;
@@ -1239,7 +1239,7 @@ SPL_INLINE float inkSwirlCorner(float2 x, InkFine a, InkFine b, InkFine c, InkFi
 // Head a dry receiver needs before the meniscus advances onto it. Damp,
 // absorbent fibres lower it; fibres and grain catch the meniscus unevenly,
 // which gives the wet edge a fine, irregular texture.
-SPL_INLINE float inkPin(InkFine r, SplatSurfaceParams S)
+SPL_INLINE float inkPin(InkFine r, CarnetSurfaceParams S)
 {
     float fibre = max(1.0f + S.edgeTexture * 1.6f * (r.grain - 0.5f), 0.3f)
                 * exp(S.feather * (1.07f - 2.2f * r.fib));
@@ -1249,7 +1249,7 @@ SPL_INLINE float inkPin(InkFine r, SplatSurfaceParams S)
 // Flow into a dry or barely wet cell advances the wet front; it runs at
 // S.frontRate (the dry time's multiplier, 1 = natural), so a wash kept wet
 // longer stays workable without creeping further across the paper.
-SPL_INLINE float inkFrontRate(float hReceiver, SplatSurfaceParams S)
+SPL_INLINE float inkFrontRate(float hReceiver, CarnetSurfaceParams S)
 {
     float front = smoothstep(INK_HWET, 4.0f * INK_HWET, hReceiver);
     return S.frontRate + (1.0f - S.frontRate) * front;
@@ -1262,7 +1262,7 @@ struct InkFlux {
 
 // Exchange across the face from a to b along unit axis n (computed with the
 // same result, opposite sign, from b's side).
-SPL_INLINE InkFlux inkFaceFlux(InkFine a, InkFine b, float2 n, SplatSurfaceParams S)
+SPL_INLINE InkFlux inkFaceFlux(InkFine a, InkFine b, float2 n, CarnetSurfaceParams S)
 {
     InkFlux f;
     f.w = 0.0f;
@@ -1375,7 +1375,7 @@ SPL_INLINE InkFlux inkFaceFlux(InkFine a, InkFine b, float2 n, SplatSurfaceParam
 // exceeds the axis radius by 1 to 6% instead of 16 to 20%. At most a twentieth of the donor crosses
 // each diagonal, so the four faces (a fifth each) and the four diagonals
 // never take more than the cell holds.
-SPL_INLINE InkFlux inkDiagonalFlux(InkFine a, InkFine b, float weight, SplatSurfaceParams S)
+SPL_INLINE InkFlux inkDiagonalFlux(InkFine a, InkFine b, float weight, CarnetSurfaceParams S)
 {
     InkFlux f;
     f.w = 0.0f;
@@ -1400,7 +1400,7 @@ SPL_INLINE InkFlux inkDiagonalFlux(InkFine a, InkFine b, float weight, SplatSurf
 // True while eddies are moving ink at this cell: a puddle with ink
 // strong enough to drive them here or next door. Such tiles step at the
 // full rate until the ink has thinned out or the water has soaked away.
-SPL_INLINE bool inkStirred(InkFine me, InkFine l, InkFine r, InkFine u, InkFine d, SplatSurfaceParams S)
+SPL_INLINE bool inkStirred(InkFine me, InkFine l, InkFine r, InkFine u, InkFine d, CarnetSurfaceParams S)
 {
     if (S.swirl <= 0.0f || me.h < INK_SWIRL_H0 || me.stir < 0.02f) return false;
     float most = 0.0f;
@@ -1442,7 +1442,7 @@ struct InkLocalOut {
 // `stain` is the pigment already lodged here and `open` its unfixed share
 // (TEX_LEAD.a); both are only read where h > 0.
 SPL_INLINE InkLocalOut inkLocal(float h, float3 p, float3 stain, float open, float shallow, float paperH,
-                                float pore, float m, float sizing, SplatSurfaceParams S, float dt)
+                                float pore, float m, float sizing, CarnetSurfaceParams S, float dt)
 {
     InkLocalOut o;
     o.h = max(h, 0.0f);
@@ -1535,7 +1535,7 @@ struct InkCoarse {
     float head;     // terrain + h
 };
 
-SPL_INLINE InkCoarse inkCoarseMake(float4 water, float4 cpaper, SplatSurfaceParams S)
+SPL_INLINE InkCoarse inkCoarseMake(float4 water, float4 cpaper, CarnetSurfaceParams S)
 {
     InkCoarse c;
     c.frac = saturate(water.y);
@@ -1548,7 +1548,7 @@ SPL_INLINE InkCoarse inkCoarseMake(float4 water, float4 cpaper, SplatSurfacePara
 // Only connected water flows at this scale; fronts are handled per pixel.
 // A denser canvas has smaller cells: the head difference across one cell
 // shrinks by s while the speed in pixels must grow by s, hence s^2.
-SPL_INLINE float inkCoarseFace(InkCoarse a, InkCoarse b, SplatSurfaceParams S)
+SPL_INLINE float inkCoarseFace(InkCoarse a, InkCoarse b, CarnetSurfaceParams S)
 {
     if (a.frac < 0.05f || b.frac < 0.05f) return 0.0f;
     float rs = max(S.resScale, 0.05f);
@@ -1563,10 +1563,10 @@ SPL_INLINE float inkCoarseFace(InkCoarse a, InkCoarse b, SplatSurfaceParams S)
 // Fibre moisture: gains the water absorbed below, spreads through the
 // fibres to neighbouring cells, and dries (slowly under standing water).
 SPL_INLINE float inkMoisture(float m, float ml, float mr, float mu, float md, float absorbedMean,
-                             bool water, float pore, SplatSurfaceParams S, float dt)
+                             bool water, float pore, CarnetSurfaceParams S, float dt)
 {
     float spread = min(0.22f, S.capillary * 150.0f * pore * sq(S.resScale) * dt
-                              / float(SPLAT_INK_COARSE * SPLAT_INK_COARSE));
+                              / float(CARNET_INK_COARSE * CARNET_INK_COARSE));
     float lap = (ml + mr + mu + md) - 4.0f * m;
     float next = m + absorbedMean / S.capacity + spread * lap;
     next -= S.moistureEvap * dt * (water ? 0.15f : 1.0f);
@@ -1609,13 +1609,13 @@ struct PencilOut {
 // Grades run 8B ... B, HB, F, H ... 6H: hardness 0 is 8B, each grade a
 // fifteenth harder, 1 is 6H. Below 0: the pencil before grades (strokes
 // recorded by older versions), drawn exactly as it was.
-SPL_INLINE bool pencilGraded(SplatToolParams T) { return T.hardness >= 0.0f; }
+SPL_INLINE bool pencilGraded(CarnetToolParams T) { return T.hardness >= 0.0f; }
 
 // The darkest a grade can make the paper (graphite on the tooth, as in
 // pencilAccumulate). Soft leads are mostly graphite and fill the tooth
 // to a near black; hard leads are mostly clay and never pass a mid grey
 // however long they are worked. 4B is the old pencil's tuning.
-SPL_INLINE float pencilCap(SplatToolParams T)
+SPL_INLINE float pencilCap(CarnetToolParams T)
 {
     return pencilGraded(T) ? 1.6f * exp(-1.85f * saturate(T.hardness)) : GRAPHITE_MAX;
 }
@@ -1637,8 +1637,8 @@ SPL_CONSTANT float PENCIL_EDGE_WANDER = 0.12f;
 SPL_CONSTANT float PENCIL_CRUMB_Q     = 1.5f;
 
 // The pencil before grades.
-SPL_INLINE PencilOut pencilDabBefore(float2 x, SplatDab d, SplatToolParams T, float paperH,
-                                     float burnish, float paintCover, SplatSurfaceParams S)
+SPL_INLINE PencilOut pencilDabBefore(float2 x, CarnetDab d, CarnetToolParams T, float paperH,
+                                     float burnish, float paintCover, CarnetSurfaceParams S)
 {
     PencilOut o;
     o.k = 0.0f;
@@ -1695,8 +1695,8 @@ SPL_INLINE PencilOut pencilDabBefore(float2 x, SplatDab d, SplatToolParams T, fl
 //  - Hardness sets how deep the point reaches into the tooth, how fast it
 //    lays graphite, how dark it can get (pencilCap) and how much pressure
 //    widens it. A quick stroke skips more of the tooth than a slow one.
-SPL_INLINE PencilOut pencilDabGraded(float2 x, SplatDab d, SplatToolParams T, float paperH,
-                                     float burnish, float paintCover, SplatSurfaceParams S)
+SPL_INLINE PencilOut pencilDabGraded(float2 x, CarnetDab d, CarnetToolParams T, float paperH,
+                                     float burnish, float paintCover, CarnetSurfaceParams S)
 {
     PencilOut o;
     o.k = 0.0f;
@@ -1783,8 +1783,8 @@ SPL_INLINE PencilOut pencilDabGraded(float2 x, SplatDab d, SplatToolParams T, fl
     return o;
 }
 
-SPL_INLINE PencilOut pencilDab(float2 x, SplatDab d, SplatToolParams T, float paperH,
-                               float burnish, float paintCover, SplatSurfaceParams S)
+SPL_INLINE PencilOut pencilDab(float2 x, CarnetDab d, CarnetToolParams T, float paperH,
+                               float burnish, float paintCover, CarnetSurfaceParams S)
 {
     // The eraser end keeps the old contact whatever the grade.
     if (!pencilGraded(T) || T.erase > 0.5f) return pencilDabBefore(x, d, T, paperH, burnish, paintCover, S);
@@ -1850,12 +1850,12 @@ SPL_CONSTANT float SOLUBLE_BRUSH_BASE = 0.0f;
 // smooth brush with no presence only slightly drags what has dissolved.
 SPL_CONSTANT float SOLUBLE_WORK_LO    = 0.25f;
 
-SPL_INLINE float solubleBrushWork(float share, SplatToolParams T)
+SPL_INLINE float solubleBrushWork(float share, CarnetToolParams T)
 {
     return share > 0.0f ? SOLUBLE_WORK_LO + (1.0f - SOLUBLE_WORK_LO) * saturate(T.presence) : 1.0f;
 }
 
-SPL_INLINE SolubleOut pencilBrushDissolve(float k, float g, float share, float3 lead, SplatToolParams T,
+SPL_INLINE SolubleOut pencilBrushDissolve(float k, float g, float share, float3 lead, CarnetToolParams T,
                                           float paintCover)
 {
     SolubleOut o;
@@ -1879,13 +1879,13 @@ SPL_INLINE SolubleOut pencilBrushDissolve(float k, float g, float share, float3 
 
 // Brush-local coordinates of canvas point x, in units of the brush radius:
 // x = along the stroke (forward), y = across.
-SPL_INLINE float2 oilLocal(float2 x, SplatDab d, float R)
+SPL_INLINE float2 oilLocal(float2 x, CarnetDab d, float R)
 {
     float2 rel = x - d.pos;
     return f2(dot(rel, d.dir), rel.y * d.dir.x - rel.x * d.dir.y) / R;
 }
 
-SPL_INLINE float2 oilCanvasPoint(float2 uv, SplatDab d, float R)
+SPL_INLINE float2 oilCanvasPoint(float2 uv, CarnetDab d, float R)
 {
     float2 perp = f2(-d.dir.y, d.dir.x);
     return d.pos + (d.dir * uv.x + perp * uv.y) * R;
@@ -1928,8 +1928,8 @@ SPL_INLINE float oilBristles(float2 q, float bristles, float seed, float pressur
 }
 
 // Contact strength between the brush and the canvas at footprint point q.
-SPL_INLINE float oilContact(float2 uv, SplatDab d, SplatToolParams T, float paperH,
-                            float surfacePaint, float brushVol, SplatSurfaceParams S)
+SPL_INLINE float oilContact(float2 uv, CarnetDab d, CarnetToolParams T, float paperH,
+                            float surfacePaint, float brushVol, CarnetSurfaceParams S)
 {
     float p = saturate(d.pressure);
     float rf = oilFootprint(p);
@@ -1964,8 +1964,8 @@ SPL_CONSTANT float SOLVENT_DRY   = 0.75f;  // dried paint lifted per unit of wor
 SPL_CONSTANT float SOLVENT_GLAZE = 0.35f;  // share of the lifted paint's cover left as a glaze
 
 // Work the solvent does at canvas point x (brush space uv) this dab.
-SPL_INLINE float solventWork(float2 x, float2 uv, SplatDab d, SplatToolParams T, float paperH,
-                             float paint, SplatSurfaceParams S)
+SPL_INLINE float solventWork(float2 x, float2 uv, CarnetDab d, CarnetToolParams T, float paperH,
+                             float paint, CarnetSurfaceParams S)
 {
     float k = oilContact(uv, d, T, paperH, paint, 0.7f, S);
     if (k <= 0.0f) return 0.0f;
@@ -2142,7 +2142,7 @@ SPL_CONSTANT float INK_DRAG_PICK    = 0.80f;  // standing wet pigment a clean br
 SPL_CONSTANT float INK_DRAG_GIVE    = 0.60f;  // share of swept pigment a wet brush lets go per dab
 SPL_CONSTANT float INK_BODY         = 0.35f;  // brush body radius at no pressure, share of R
 
-SPL_INLINE float4 inkBrushLoadTexel(SplatToolParams T, float reservoir)
+SPL_INLINE float4 inkBrushLoadTexel(CarnetToolParams T, float reservoir)
 {
     float w = INK_BRUSH_VOL * inkLiquid(T) * sqrt(saturate(reservoir));
     return f4(inkLoadConcentration(T) * w, w);
@@ -2171,7 +2171,7 @@ SPL_INLINE InkPair inkBrushMix(float k, float4 canvasInk, float4 brushInk)
 // Where the belly of an ink brush sits in standing liquid at canvas point
 // x (0..1). Wider than the nib's paper contact: a lightly touching brush
 // still trails its hairs through a wet bead.
-SPL_INLINE float inkBrushBody(float2 x, SplatDab d, SplatToolParams T, SplatSurfaceParams S)
+SPL_INLINE float inkBrushBody(float2 x, CarnetDab d, CarnetToolParams T, CarnetSurfaceParams S)
 {
     float p = saturate(d.pressure);
     float r = max(T.radius * (INK_BODY + (1.0f - INK_BODY) * p), 0.8f);
@@ -2187,7 +2187,7 @@ SPL_INLINE float inkBrushBody(float2 x, SplatDab d, SplatToolParams T, SplatSurf
 // it rather than taking it away. An empty, dry brush (no ink, no water)
 // keeps what it picks up: it lifts colour without smearing it. A loaded
 // brush lays its own ink instead.
-SPL_INLINE InkPair inkBrushWork(float k, float body, float4 canvasInk, float4 brushInk, SplatToolParams T)
+SPL_INLINE InkPair inkBrushWork(float k, float body, float4 canvasInk, float4 brushInk, CarnetToolParams T)
 {
     InkPair o = inkBrushMix(k, canvasInk, brushInk);
     float clean = (1.0f - inkStockShare(T)) * (0.5f + 0.5f * saturate(T.water));
@@ -2208,7 +2208,7 @@ SPL_INLINE InkPair inkBrushWork(float k, float body, float4 canvasInk, float4 br
 // The belly keeps flushing the tip with the brush's own ink, pushing out
 // what the tip picked up. A clean brush has no ink to flush with: whatever
 // it swept up stays in the tip until it is laid down.
-SPL_INLINE float4 inkBrushFlush(float4 brushInk, SplatToolParams T, float reservoir)
+SPL_INLINE float4 inkBrushFlush(float4 brushInk, CarnetToolParams T, float reservoir)
 {
     float f = INK_BRUSH_FLUSH * sqrt(saturate(reservoir)) * inkLiquid(T) * inkStockShare(T);
     return lerp(brushInk, inkBrushLoadTexel(T, reservoir), f);
@@ -2265,7 +2265,7 @@ SPL_INLINE LeadPair spongeLeadWork(float k, float4 canvasLead, float4 brushLead)
 // Pigment that settled into still-damp fibres is loosened again by a
 // cleaner, wetter brush, back into the water there, so the brush can push
 // it on; once the paper has dried it stays put.
-SPL_INLINE float inkLiftShare(float k, float moisture, float water, SplatToolParams T, SplatSurfaceParams S)
+SPL_INLINE float inkLiftShare(float k, float moisture, float water, CarnetToolParams T, CarnetSurfaceParams S)
 {
     if (water <= INK_HWET) return 0.0f;
     float clean = (1.0f - inkStockShare(T)) * saturate(T.water);
@@ -2309,12 +2309,12 @@ SPL_INLINE float pencilErase(float g, float burnish, float kSum, float paperH)
 
 // Heights for lighting, in canvas pixels: a denser canvas has proportionally
 // taller relief per pixel, so slopes (and the lit look) stay the same.
-SPL_INLINE float heightAt(float4 paper, float4 surf, float4 oil, SplatSurfaceParams S)
+SPL_INLINE float heightAt(float4 paper, float4 surf, float4 oil, CarnetSurfaceParams S)
 {
     return surfaceHeightPx(paper.x, surf.y, surf.z, oil.w, surf.w, S) * S.resScale;
 }
 
-SPL_INLINE float waterSurfaceAt(float4 paper, float4 surf, float4 oil, float4 ink, SplatSurfaceParams S)
+SPL_INLINE float waterSurfaceAt(float4 paper, float4 surf, float4 oil, float4 ink, CarnetSurfaceParams S)
 {
     return (inkTerrain(paper.x, surf.z, oil.w, S) + max(ink.w, 0.0f)) * WATER_RELIEF * S.resScale;
 }
@@ -2326,7 +2326,7 @@ SPL_INLINE float paintCoverAt(float4 surf, float4 oil)
 }
 
 // Initial paint on a freshly loaded brush texel (uv in -1..1 brush space).
-SPL_INLINE float4 oilBrushLoadTexel(float2 uv, SplatToolParams T, float seed)
+SPL_INLINE float4 oilBrushLoadTexel(float2 uv, CarnetToolParams T, float seed)
 {
     float b = oilBristles(uv, T.bristles, seed, 1.0f, 0.0f);
     float v = OIL_VTARGET * T.load * (0.6f + 0.4f * b);
@@ -2359,7 +2359,7 @@ struct CompositeIn {
 };
 
 // Lit linear colour (rgb) and how much of the paper is hidden (a).
-SPL_INLINE float4 composite(CompositeIn c, SplatSurfaceParams S, float3 L)
+SPL_INLINE float4 composite(CompositeIn c, CarnetSurfaceParams S, float3 L)
 {
     // Pigments, bottom to top.
     float3 col = c.base.xyz + (c.paper - float3(1.0f)) * c.base.w;
@@ -2603,7 +2603,7 @@ SPL_INLINE PieceCanvas piecePlace(PieceCanvas c, Piece p)
 // copy (i, j) laid i * stepX + j * stepY piece pixels from the piece
 // (copy 0, 0 is the piece itself; copy k's pixel q - shift(k) is at the
 // piece's pixel q), each perhaps a little off that place (see
-// SplatPieceWarp). The copies may overlap: each is placed in turn, row
+// CarnetPieceWarp). The copies may overlap: each is placed in turn, row
 // by row, later ones over earlier ones.
 struct PieceCopies {
     int2 lo;    // first column and row
@@ -2651,7 +2651,7 @@ SPL_INLINE float2 pieceCopyShift(int kx, int ky, float2 stepX, float2 stepY, flo
     return stepX * float(kx) + stepY * float(ky) + offset;
 }
 
-// Copy (kx, ky)'s offset's index in SplatPieceWarp.
+// Copy (kx, ky)'s offset's index in CarnetPieceWarp.
 SPL_INLINE int pieceCopyIndex(int kx, int ky, int4 grid)
 {
     return (ky - grid.y) * (grid.z - grid.x + 1) + (kx - grid.x);
@@ -2890,7 +2890,7 @@ struct StampInk {
 // averaged over a few reference pixels round it; uv: the place on the
 // face (0..1); ref: the pixel in reference pixels (so the grit keeps its
 // size at any canvas scale); paperH, tooth: the paper's relief here and
-// its tooth; ink, tilt, seed: see SplatStampUniforms.
+// its tooth; ink, tilt, seed: see CarnetStampUniforms.
 SPL_INLINE StampInk stampPrint(float face, float faceNear, float2 uv, float2 ref, float paperH, float tooth,
                                float ink, float2 tilt, float seed)
 {
@@ -2935,6 +2935,6 @@ SPL_INLINE StampInk stampPrint(float face, float faceNear, float2 uv, float2 ref
     return out;
 }
 
-} // namespace splat
+} // namespace carnet
 
-#endif // SPLAT_CORE_H
+#endif // CARNET_CORE_H

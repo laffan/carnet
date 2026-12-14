@@ -1,16 +1,16 @@
 // Kernels.metal
 //
 // GPU entry points. Each kernel only gathers texels, calls the shared
-// physics in SplatCore.h and writes results back; /harness/engine.cpp
+// physics in CarnetCore.h and writes results back; /harness/engine.cpp
 // mirrors every kernel on the CPU so the physics can be verified off-device.
 //
-// Vectors are built with splat::f2/f3/f4 rather than float4(a, b, c, d) so
+// Vectors are built with carnet::f2/f3/f4 rather than float4(a, b, c, d) so
 // that this file also passes the strict C++ syntax check in
 // /harness/mock_metal (see harness/README.md).
 
 #include <metal_stdlib>
-#include "SplatTypes.h"
-#include "SplatCore.h"
+#include "CarnetTypes.h"
+#include "CarnetCore.h"
 
 using namespace metal;
 
@@ -18,64 +18,64 @@ using namespace metal;
 // Helpers
 // ---------------------------------------------------------------------------
 
-static inline bool insideCanvas(int2 p, constant SplatUniforms& U)
+static inline bool insideCanvas(int2 p, constant CarnetUniforms& U)
 {
     return p.x >= 0 && p.y >= 0 && p.x < U.canvasSize.x && p.y < U.canvasSize.y;
 }
 
-static inline int2 clampToCanvas(int2 p, constant SplatUniforms& U)
+static inline int2 clampToCanvas(int2 p, constant CarnetUniforms& U)
 {
-    return splat::i2(clamp(p.x, 0, U.canvasSize.x - 1), clamp(p.y, 0, U.canvasSize.y - 1));
+    return carnet::i2(clamp(p.x, 0, U.canvasSize.x - 1), clamp(p.y, 0, U.canvasSize.y - 1));
 }
 
 static inline int2 tilePixel(uint packed, uint2 tid)
 {
     int tx = int(packed & 0x7FFFu);
     int ty = int((packed >> 16) & 0x7FFFu);
-    return splat::i2(tx * SPLAT_TILE_SIZE + int(tid.x), ty * SPLAT_TILE_SIZE + int(tid.y));
+    return carnet::i2(tx * CARNET_TILE_SIZE + int(tid.x), ty * CARNET_TILE_SIZE + int(tid.y));
 }
 
-static inline uint tileIndexOf(int2 p, constant SplatUniforms& U)
+static inline uint tileIndexOf(int2 p, constant CarnetUniforms& U)
 {
-    int tilesX = (U.canvasSize.x + SPLAT_TILE_SIZE - 1) / SPLAT_TILE_SIZE;
-    return uint((p.y / SPLAT_TILE_SIZE) * tilesX + p.x / SPLAT_TILE_SIZE);
+    int tilesX = (U.canvasSize.x + CARNET_TILE_SIZE - 1) / CARNET_TILE_SIZE;
+    return uint((p.y / CARNET_TILE_SIZE) * tilesX + p.x / CARNET_TILE_SIZE);
 }
 
 // Coarse ink field at a fine pixel centre, bilinear (normalised coordinates).
-static inline float4 coarseAt(texture2d<float, access::sample> field, int2 p, constant SplatUniforms& U)
+static inline float4 coarseAt(texture2d<float, access::sample> field, int2 p, constant CarnetUniforms& U)
 {
     constexpr sampler bilinear(filter::linear, address::clamp_to_edge);
-    float2 uv = (splat::toF2(p) + 0.5f) / (float(SPLAT_INK_COARSE) * splat::toF2(splat::i2(U.coarseW, U.coarseH)));
+    float2 uv = (carnet::toF2(p) + 0.5f) / (float(CARNET_INK_COARSE) * carnet::toF2(carnet::i2(U.coarseW, U.coarseH)));
     return field.sample(bilinear, uv);
 }
 
 // Per-pixel random stream for unbiased half-float rounding.
-static inline uint ditherSeed(int2 p, constant SplatUniforms& U)
+static inline uint ditherSeed(int2 p, constant CarnetUniforms& U)
 {
-    return splat::hash2i(p.x, p.y, uint(U.seed * 16777216.0f));
+    return carnet::hash2i(p.x, p.y, uint(U.seed * 16777216.0f));
 }
 
 // ---------------------------------------------------------------------------
 // Generate the paper. The other layers are independent of it, so the
 // surface can change under existing work. Dispatched over the whole canvas.
 // ---------------------------------------------------------------------------
-kernel void k_paperInit(constant SplatUniforms& U          [[buffer(BUF_UNIFORMS)]],
+kernel void k_paperInit(constant CarnetUniforms& U          [[buffer(BUF_UNIFORMS)]],
                         texture2d<float, access::write> paper  [[texture(TEX_PAPER)]],
                         uint2 gid [[thread_position_in_grid]])
 {
-    int2 p = splat::toI2(gid);
+    int2 p = carnet::toI2(gid);
     if (!insideCanvas(p, U)) return;
     // Paper is generated in sheet coordinates, so a cropped or rescaled
     // canvas shows the same fibres and sizing at the same physical size.
-    float2 x = splat::toF2(p) + 0.5f + U.paperOrigin;
-    splat::PaperSample s = splat::paperSample(U.surfaceKind, x, U.pxPerMM);
+    float2 x = carnet::toF2(p) + 0.5f + U.paperOrigin;
+    carnet::PaperSample s = carnet::paperSample(U.surfaceKind, x, U.pxPerMM);
     // The settings' pattern opacity.
     s.line *= 1.0f - saturate(U.patternFade);
-    paper.write(splat::f4(s.height, s.absorb, s.shade, s.line), gid);
+    paper.write(carnet::f4(s.height, s.absorb, s.shade, s.line), gid);
 }
 
 // New canvas: clear every layer above the paper. Whole canvas.
-kernel void k_canvasClear(constant SplatUniforms& U          [[buffer(BUF_UNIFORMS)]],
+kernel void k_canvasClear(constant CarnetUniforms& U          [[buffer(BUF_UNIFORMS)]],
                           texture2d<float, access::write> base   [[texture(TEX_BASE)]],
                           texture2d<float, access::write> surf   [[texture(TEX_SURF)]],
                           texture2d<float, access::write> oil    [[texture(TEX_OIL)]],
@@ -86,7 +86,7 @@ kernel void k_canvasClear(constant SplatUniforms& U          [[buffer(BUF_UNIFOR
                           texture2d<float, access::write> soluble [[texture(TEX_SOLUBLE)]],
                           uint2 gid [[thread_position_in_grid]])
 {
-    if (!insideCanvas(splat::toI2(gid), U)) return;
+    if (!insideCanvas(carnet::toI2(gid), U)) return;
     float4 zero = float4(0.0f);
     soluble.write(zero, gid);
     base.write(float4(1.0f), gid);
@@ -102,7 +102,7 @@ kernel void k_canvasClear(constant SplatUniforms& U          [[buffer(BUF_UNIFOR
 // Coarse ink grid: paper means and sizing. Dispatched over the coarse grid
 // after k_paperInit.
 // ---------------------------------------------------------------------------
-kernel void k_coarsePaper(constant SplatUniforms& U                [[buffer(BUF_UNIFORMS)]],
+kernel void k_coarsePaper(constant CarnetUniforms& U                [[buffer(BUF_UNIFORMS)]],
                           texture2d<float, access::read> paper      [[texture(TEX_PAPER)]],
                           texture2d<float, access::write> cpaper    [[texture(TEX_CPAPER)]],
                           uint2 gid [[thread_position_in_grid]])
@@ -110,21 +110,21 @@ kernel void k_coarsePaper(constant SplatUniforms& U                [[buffer(BUF_
     if (int(gid.x) >= U.coarseW || int(gid.y) >= U.coarseH) return;
     float2 sum = float2(0.0f);
     float n = 0.0f;
-    for (int j = 0; j < SPLAT_INK_COARSE; ++j) {
-        for (int i = 0; i < SPLAT_INK_COARSE; ++i) {
-            int2 q = splat::toI2(gid) * SPLAT_INK_COARSE + splat::i2(i, j);
+    for (int j = 0; j < CARNET_INK_COARSE; ++j) {
+        for (int i = 0; i < CARNET_INK_COARSE; ++i) {
+            int2 q = carnet::toI2(gid) * CARNET_INK_COARSE + carnet::i2(i, j);
             if (!insideCanvas(q, U)) continue;
-            sum += paper.read(splat::toU2(q)).xy;
+            sum += paper.read(carnet::toU2(q)).xy;
             n += 1.0f;
         }
     }
-    float2 centre = (splat::toF2(gid) + 0.5f) * float(SPLAT_INK_COARSE) + U.paperOrigin;
-    float sizing = splat::paperSizing(U.surfaceKind, centre, U.pxPerMM);
-    cpaper.write(splat::f4(sum / max(n, 1.0f), sizing, 0.0f), gid);
+    float2 centre = (carnet::toF2(gid) + 0.5f) * float(CARNET_INK_COARSE) + U.paperOrigin;
+    float sizing = carnet::paperSizing(U.surfaceKind, centre, U.pxPerMM);
+    cpaper.write(carnet::f4(sum / max(n, 1.0f), sizing, 0.0f), gid);
 }
 
 // New canvas or Dry: empty the coarse fields (fibre moisture and flow).
-kernel void k_coarseClear(constant SplatUniforms& U                [[buffer(BUF_UNIFORMS)]],
+kernel void k_coarseClear(constant CarnetUniforms& U                [[buffer(BUF_UNIFORMS)]],
                           texture2d<float, access::write> cwater    [[texture(TEX_CWATER)]],
                           texture2d<float, access::write> field     [[texture(TEX_CFIELD)]],
                           texture2d<float, access::write> fieldNext [[texture(TEX_CFIELD_NEXT)]],
@@ -141,8 +141,8 @@ kernel void k_coarseClear(constant SplatUniforms& U                [[buffer(BUF_
 // Graphite: one threadgroup per touched tile. Each tile carries a bit
 // mask selecting the dabs whose contact bounds overlap that tile.
 // ---------------------------------------------------------------------------
-kernel void k_pencil(constant SplatUniforms& U               [[buffer(BUF_UNIFORMS)]],
-                     device const SplatDab* dabs              [[buffer(BUF_DABS)]],
+kernel void k_pencil(constant CarnetUniforms& U               [[buffer(BUF_UNIFORMS)]],
+                     device const CarnetDab* dabs              [[buffer(BUF_DABS)]],
                      device const uint2* bins                 [[buffer(BUF_TILES)]],
                      texture2d<float, access::read> paper     [[texture(TEX_PAPER)]],
                      texture2d<float, access::read> oil       [[texture(TEX_OIL)]],
@@ -155,39 +155,39 @@ kernel void k_pencil(constant SplatUniforms& U               [[buffer(BUF_UNIFOR
     uint2 bin = bins[tg.x];
     int2 p = tilePixel(bin.x, tid);
     if (!insideCanvas(p, U)) return;
-    uint2 c = splat::toU2(p);
-    float2 x = splat::toF2(p) + 0.5f;
+    uint2 c = carnet::toU2(p);
+    float2 x = carnet::toF2(p) + 0.5f;
 
     float4 sf = surf.read(c);
     float4 pa = paper.read(c);
     float4 ol = oil.read(c);
-    float cover = splat::paintCoverAt(sf, ol);
+    float cover = carnet::paintCoverAt(sf, ol);
 
     float kSum = 0.0f;
     float bSum = 0.0f;
     for (uint mask = bin.y; mask != 0; mask &= mask - 1u) {
-        SplatDab d = dabs[ctz(mask)];
-        splat::PencilOut o = splat::pencilDab(x, d, U.tool, pa.x, sf.y, cover, U.surface);
+        CarnetDab d = dabs[ctz(mask)];
+        carnet::PencilOut o = carnet::pencilDab(x, d, U.tool, pa.x, sf.y, cover, U.surface);
         kSum += o.k;
         bSum += o.burnish;
     }
     if (U.tool.erase > 0.5f) {
         // The eraser end: takes graphite in the lead's own grain.
         if (kSum <= 0.0f || sf.x <= 0.0f) return;
-        surf.write(splat::f4(splat::pencilErase(sf.x, sf.y, kSum, pa.x), sf.y, sf.z, sf.w), c);
+        surf.write(carnet::f4(carnet::pencilErase(sf.x, sf.y, kSum, pa.x), sf.y, sf.z, sf.w), c);
         return;
     }
     if (kSum <= 0.0f && bSum <= 0.0f) return;
-    float2 gb = splat::pencilAccumulate(sf.x, sf.y, kSum, bSum, splat::pencilCap(U.tool));
-    surf.write(splat::f4(gb.x, gb.y, sf.z, sf.w), c);
+    float2 gb = carnet::pencilAccumulate(sf.x, sf.y, kSum, bSum, carnet::pencilCap(U.tool));
+    surf.write(carnet::f4(gb.x, gb.y, sf.z, sf.w), c);
     float added = gb.x - max(sf.x, 0.0f);
     if (added > 0.0f) {
-        float3 d = splat::leadMix(lead.read(c).xyz, sf.x, splat::leadDensity(U.tool.color.xyz), added);
-        lead.write(splat::f4(d, 0.0f), c);
+        float3 d = carnet::leadMix(lead.read(c).xyz, sf.x, carnet::leadDensity(U.tool.color.xyz), added);
+        lead.write(carnet::f4(d, 0.0f), c);
         // Water-soluble leads (tool.water = 1) mark their share as soluble;
         // ordinary ones dilute what is there.
         float old = soluble.read(c).x;
-        float mixed = splat::solubleMix(old, sf.x, added, U.tool.water > 0.5f ? 1.0f : 0.0f);
+        float mixed = carnet::solubleMix(old, sf.x, added, U.tool.water > 0.5f ? 1.0f : 0.0f);
         if (mixed != old) soluble.write(float4(mixed), c);
     }
 }
@@ -196,8 +196,8 @@ kernel void k_pencil(constant SplatUniforms& U               [[buffer(BUF_UNIFOR
 // Ink brush: accumulate each tile's dabs in stroke order into the
 // current wet film, including film laid by previous dabs in this batch.
 // ---------------------------------------------------------------------------
-kernel void k_inkDeposit(constant SplatUniforms& U                [[buffer(BUF_UNIFORMS)]],
-                         device const SplatDab* dabs               [[buffer(BUF_DABS)]],
+kernel void k_inkDeposit(constant CarnetUniforms& U                [[buffer(BUF_UNIFORMS)]],
+                         device const CarnetDab* dabs               [[buffer(BUF_DABS)]],
                          device const uint2* bins                  [[buffer(BUF_TILES)]],
                          texture2d<float, access::read> paper      [[texture(TEX_PAPER)]],
                          texture2d<float, access::read_write> ink  [[texture(TEX_INK)]],
@@ -210,52 +210,52 @@ kernel void k_inkDeposit(constant SplatUniforms& U                [[buffer(BUF_U
     uint2 bin = bins[tg.x];
     int2 p = tilePixel(bin.x, tid);
     if (!insideCanvas(p, U)) return;
-    uint2 c = splat::toU2(p);
-    float2 x = splat::toF2(p) + 0.5f;
+    uint2 c = carnet::toU2(p);
+    float2 x = carnet::toF2(p) + 0.5f;
 
     float4 wet = ink.read(c);
     if (U.tool.erase > 0.5f) {
         // The brush eraser: takes dried and wet ink under its nib.
         float keep = 1.0f;
         for (uint mask = bin.y; mask != 0; mask &= mask - 1u) {
-            keep *= splat::inkEraseKeep(x, dabs[ctz(mask)], U.tool, U.surface);
+            keep *= carnet::inkEraseKeep(x, dabs[ctz(mask)], U.tool, U.surface);
         }
         if (keep >= 1.0f) return;
         float4 st = stain.read(c);
-        if (st.x + st.y + st.z + st.w > 0.0f) stain.write(splat::halfDither(st * keep, ditherSeed(p, U) + 7U), c);
-        if (wet.w > 0.0f || wet.x + wet.y + wet.z > 0.0f) ink.write(splat::halfDither(wet * keep, ditherSeed(p, U)), c);
+        if (st.x + st.y + st.z + st.w > 0.0f) stain.write(carnet::halfDither(st * keep, ditherSeed(p, U) + 7U), c);
+        if (wet.w > 0.0f || wet.x + wet.y + wet.z > 0.0f) ink.write(carnet::halfDither(wet * keep, ditherSeed(p, U)), c);
         return;
     }
-    if (U.tool.kind == SPLAT_TOOL_SPONGE) {
+    if (U.tool.kind == CARNET_TOOL_SPONGE) {
         // The sponge only takes: its walls lift wet ink out of the paper
         // into the film, and it drinks the water and the pigment in it.
-        if (wet.w <= splat::INK_SPONGE_WALL) return;
+        if (wet.w <= carnet::INK_SPONGE_WALL) return;
         float4 left = wet;
         float4 st = stain.read(c);
         bool lifted = false;
         for (uint mask = bin.y; mask != 0; mask &= mask - 1u) {
-            SplatDab d = dabs[ctz(mask)];
-            float lift = splat::spongeScrub(x, d, U.tool, U.surface, left.w);
+            CarnetDab d = dabs[ctz(mask)];
+            float lift = carnet::spongeScrub(x, d, U.tool, U.surface, left.w);
             if (lift > 0.0f) {
                 float3 up = max(st.xyz, float3(0.0f)) * lift;
-                st = splat::f4(st.xyz - up, st.w * (1.0f - lift));
-                left = splat::f4(left.xyz + up, left.w);
+                st = carnet::f4(st.xyz - up, st.w * (1.0f - lift));
+                left = carnet::f4(left.xyz + up, left.w);
                 lifted = true;
             }
-            left = splat::inkSponge(x, d, U.tool, U.surface, left);
+            left = carnet::inkSponge(x, d, U.tool, U.surface, left);
         }
-        if (lifted) stain.write(splat::halfDither(st, ditherSeed(p, U) + 7U), c);
-        if (lifted || left.w < wet.w) ink.write(splat::halfDither(left, ditherSeed(p, U)), c);
+        if (lifted) stain.write(carnet::halfDither(st, ditherSeed(p, U) + 7U), c);
+        if (lifted || left.w < wet.w) ink.write(carnet::halfDither(left, ditherSeed(p, U)), c);
         return;
     }
-    if (splat::inkLiquid(U.tool) <= 0.0f) {
+    if (carnet::inkLiquid(U.tool) <= 0.0f) {
         // An empty, dry ink brush blots: it takes up wet ink under its nib.
         float4 left = wet;
         for (uint mask = bin.y; mask != 0; mask &= mask - 1u) {
-            SplatDab d = dabs[ctz(mask)];
-            left = splat::inkBlot(splat::inkBrushContact(x, d, U.tool, U.surface), d.dt, left);
+            CarnetDab d = dabs[ctz(mask)];
+            left = carnet::inkBlot(carnet::inkBrushContact(x, d, U.tool, U.surface), d.dt, left);
         }
-        if (left.w < wet.w) ink.write(splat::halfDither(left, ditherSeed(p, U)), c);
+        if (left.w < wet.w) ink.write(carnet::halfDither(left, ditherSeed(p, U)), c);
         return;
     }
     float paperH = paper.read(c).x;
@@ -263,39 +263,39 @@ kernel void k_inkDeposit(constant SplatUniforms& U                [[buffer(BUF_U
     float addedPigment = 0.0f;
     float pressed = 0.0f;
     for (uint mask = bin.y; mask != 0; mask &= mask - 1u) {
-        SplatDab d = dabs[ctz(mask)];
-        splat::InkDeposit dep = splat::inkBrushDeposit(x, d, U.tool, paperH, water, U.surface);
+        CarnetDab d = dabs[ctz(mask)];
+        carnet::InkDeposit dep = carnet::inkBrushDeposit(x, d, U.tool, paperH, water, U.surface);
         water += dep.water;
         addedPigment += dep.pigment;
         pressed += dep.stain;
     }
-    float3 density = splat::inkDensity(U.tool.color.xyz);
+    float3 density = carnet::inkDensity(U.tool.color.xyz);
     // A light ink's scattering pigment stays where the brush lays it.
-    float body = splat::inkScatter(U.tool.color.xyz) * (addedPigment + pressed);
+    float body = carnet::inkScatter(U.tool.color.xyz) * (addedPigment + pressed);
     uint seed = ditherSeed(p, U);
     if (addedPigment > 0.0f || water > wet.w) {
         float3 pigment = wet.xyz + density * addedPigment;
-        ink.write(splat::halfDither(splat::f4(pigment, water), seed), c);
+        ink.write(carnet::halfDither(carnet::f4(pigment, water), seed), c);
     }
     // Ink poured into standing water stirs the puddle (every pixel of a
     // coarse cell that writes, writes the same value), but only in tiles
     // that were wet when the stroke began (bit 31 of the packed tile): a
     // stroke does not stir its own trail on paper it wetted itself.
-    if ((bin.x & 0x80000000u) != 0u && splat::inkStirs(wet, water - wet.w, addedPigment)) {
-        uint2 cq = c / uint(SPLAT_INK_COARSE);
+    if ((bin.x & 0x80000000u) != 0u && carnet::inkStirs(wet, water - wet.w, addedPigment)) {
+        uint2 cq = c / uint(CARNET_INK_COARSE);
         float4 f = field.read(cq);
-        if (f.w < 1.0f) field.write(splat::f4(f.xyz, 1.0f), cq);
+        if (f.w < 1.0f) field.write(carnet::f4(f.xyz, 1.0f), cq);
     }
     if (pressed > 0.0f || body > 0.0f) {
         float4 st = stain.read(c);
         float3 add = density * pressed;
-        stain.write(splat::halfDither(splat::f4(st.xyz + add, st.w + body), seed + 7U), c);
+        stain.write(carnet::halfDither(carnet::f4(st.xyz + add, st.w + body), seed + 7U), c);
         // Hairs press their marks into the fibres: fixed, unlike a drying edge.
         float4 ld = lead.read(c);
         if (ld.w > 0.0f) {
             float before = st.x + st.y + st.z;
             float after = before + add.x + add.y + add.z;
-            lead.write(splat::f4(ld.xyz, after > 0.0f ? ld.w * before / after : 0.0f), c);
+            lead.write(carnet::f4(ld.xyz, after > 0.0f ? ld.w * before / after : 0.0f), c);
         }
     }
 }
@@ -307,7 +307,7 @@ kernel void k_inkDeposit(constant SplatUniforms& U                [[buffer(BUF_U
 // Also reduces each 4 x 4 block to the coarse grid and flags the tile.
 // List entries: tile xy packed (bit 31 unused here).
 // ---------------------------------------------------------------------------
-kernel void k_inkFine(constant SplatUniforms& U                     [[buffer(BUF_UNIFORMS)]],
+kernel void k_inkFine(constant CarnetUniforms& U                     [[buffer(BUF_UNIFORMS)]],
                       device const uint* tiles                       [[buffer(BUF_TILES)]],
                       device uchar* flags                            [[buffer(BUF_WET_FLAGS)]],
                       device const float* tileDt                     [[buffer(BUF_TILE_DT)]],
@@ -325,21 +325,21 @@ kernel void k_inkFine(constant SplatUniforms& U                     [[buffer(BUF
                       uint2 tg  [[threadgroup_position_in_grid]],
                       uint2 tid [[thread_position_in_threadgroup]])
 {
-    constexpr uint side = SPLAT_TILE_SIZE + 2;
-    threadgroup splat::InkFine cells[side * side];
+    constexpr uint side = CARNET_TILE_SIZE + 2;
+    threadgroup carnet::InkFine cells[side * side];
     threadgroup atomic_uint tileFlags;
-    uint lane = tid.y * SPLAT_TILE_SIZE + tid.x;
+    uint lane = tid.y * CARNET_TILE_SIZE + tid.x;
     if (lane == 0) atomic_store_explicit(&tileFlags, 0u, memory_order_relaxed);
     uint packed = tiles[tg.x];
     int2 origin = tilePixel(packed, uint2(0));
-    for (uint i = lane; i < side * side; i += SPLAT_TILE_SIZE * SPLAT_TILE_SIZE) {
-        int2 q = origin + splat::i2(int(i % side) - 1, int(i / side) - 1);
+    for (uint i = lane; i < side * side; i += CARNET_TILE_SIZE * CARNET_TILE_SIZE) {
+        int2 q = origin + carnet::i2(int(i % side) - 1, int(i / side) - 1);
         bool in = insideCanvas(q, U);
         int2 r = clampToCanvas(q, U);
-        uint2 c = splat::toU2(r);
+        uint2 c = carnet::toU2(r);
         float dt = in ? tileDt[tileIndexOf(r, U)] : 0.0f;
-        float fib = splat::inkFibre(splat::toF2(r) + U.paperOrigin, U.surface.resScale);
-        cells[i] = splat::inkFineMake(ink.read(c), paper.read(c), surf.read(c), oil.read(c),
+        float fib = carnet::inkFibre(carnet::toF2(r) + U.paperOrigin, U.surface.resScale);
+        cells[i] = carnet::inkFineMake(ink.read(c), paper.read(c), surf.read(c), oil.read(c),
                                       coarseAt(field, r, U), dt, fib, U.surface);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -348,40 +348,40 @@ kernel void k_inkFine(constant SplatUniforms& U                     [[buffer(BUF
     // but the last row and column (walls count as dry).
     constexpr uint cside = side - 1;
     threadgroup float corner[cside * cside];
-    for (uint k = lane; k < cside * cside; k += SPLAT_TILE_SIZE * SPLAT_TILE_SIZE) {
+    for (uint k = lane; k < cside * cside; k += CARNET_TILE_SIZE * CARNET_TILE_SIZE) {
         uint cx = k % cside, cy = k / cside, j = cy * side + cx;
-        float2 x = splat::toF2(origin + splat::i2(int(cx), int(cy))) + U.paperOrigin;
-        corner[k] = splat::inkSwirlCorner(x, cells[j], cells[j + 1],
+        float2 x = carnet::toF2(origin + carnet::i2(int(cx), int(cy))) + U.paperOrigin;
+        corner[k] = carnet::inkSwirlCorner(x, cells[j], cells[j + 1],
                                           cells[j + side], cells[j + side + 1],
                                           U.time, U.surface);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    int2 p = origin + splat::toI2(tid);
+    int2 p = origin + carnet::toI2(tid);
     uint i = (tid.y + 1) * side + tid.x + 1;
     float4 reduced = float4(0.0f);   // (water, wet, absorbed, paint)
     if (insideCanvas(p, U)) {
-        uint2 c = splat::toU2(p);
-        splat::InkFine me = cells[i];
-        splat::InkFine l = cells[i - 1];
-        splat::InkFine r = cells[i + 1];
-        splat::InkFine up = cells[i - side];
-        splat::InkFine dn = cells[i + side];
+        uint2 c = carnet::toU2(p);
+        carnet::InkFine me = cells[i];
+        carnet::InkFine l = cells[i - 1];
+        carnet::InkFine r = cells[i + 1];
+        carnet::InkFine up = cells[i - side];
+        carnet::InkFine dn = cells[i + side];
         // Eddy flow out through the right and bottom faces: differences of
         // the stream function at the face's two corners.
         uint k = (tid.y + 1) * cside + tid.x + 1;
-        me.sw = splat::f2(corner[k] - corner[k - cside], corner[k - 1] - corner[k]);
+        me.sw = carnet::f2(corner[k] - corner[k - cside], corner[k - 1] - corner[k]);
         l.sw.x = corner[k - 1] - corner[k - 1 - cside];
         up.sw.y = corner[k - cside - 1] - corner[k - cside];
-        splat::InkFlux fl = splat::inkFaceFlux(me, l, splat::f2(-1.0f, 0.0f), U.surface);
-        splat::InkFlux fr = splat::inkFaceFlux(me, r, splat::f2(1.0f, 0.0f), U.surface);
-        splat::InkFlux fu = splat::inkFaceFlux(me, up, splat::f2(0.0f, -1.0f), U.surface);
-        splat::InkFlux fd = splat::inkFaceFlux(me, dn, splat::f2(0.0f, 1.0f), U.surface);
+        carnet::InkFlux fl = carnet::inkFaceFlux(me, l, carnet::f2(-1.0f, 0.0f), U.surface);
+        carnet::InkFlux fr = carnet::inkFaceFlux(me, r, carnet::f2(1.0f, 0.0f), U.surface);
+        carnet::InkFlux fu = carnet::inkFaceFlux(me, up, carnet::f2(0.0f, -1.0f), U.surface);
+        carnet::InkFlux fd = carnet::inkFaceFlux(me, dn, carnet::f2(0.0f, 1.0f), U.surface);
         // The wet front also crosses the diagonals (round edges, not stairs).
-        splat::InkFlux g0 = splat::inkDiagonalFlux(me, cells[i - side - 1], splat::INK_DIAGONAL, U.surface);
-        splat::InkFlux g1 = splat::inkDiagonalFlux(me, cells[i - side + 1], splat::INK_DIAGONAL, U.surface);
-        splat::InkFlux g2 = splat::inkDiagonalFlux(me, cells[i + side - 1], splat::INK_DIAGONAL, U.surface);
-        splat::InkFlux g3 = splat::inkDiagonalFlux(me, cells[i + side + 1], splat::INK_DIAGONAL, U.surface);
+        carnet::InkFlux g0 = carnet::inkDiagonalFlux(me, cells[i - side - 1], carnet::INK_DIAGONAL, U.surface);
+        carnet::InkFlux g1 = carnet::inkDiagonalFlux(me, cells[i - side + 1], carnet::INK_DIAGONAL, U.surface);
+        carnet::InkFlux g2 = carnet::inkDiagonalFlux(me, cells[i + side - 1], carnet::INK_DIAGONAL, U.surface);
+        carnet::InkFlux g3 = carnet::inkDiagonalFlux(me, cells[i + side + 1], carnet::INK_DIAGONAL, U.surface);
         float moved = abs(fl.w) + abs(fr.w) + abs(fu.w) + abs(fd.w)
                     + abs(g0.w) + abs(g1.w) + abs(g2.w) + abs(g3.w);
         float h = me.h - (fl.w + fr.w + fu.w + fd.w) - (g0.w + g1.w + g2.w + g3.w);
@@ -391,18 +391,18 @@ kernel void k_inkFine(constant SplatUniforms& U                     [[buffer(BUF
         // Lodged pigment and its unfixed share (lead.a), read only under water.
         float4 st = h > 0.0f ? stain.read(c) : float4(0.0f);
         float4 ld = h > 0.0f ? lead.read(c) : float4(0.0f);
-        splat::InkLocalOut o = splat::inkLocal(h, pig, st.xyz, ld.w, shallow, me.grain, me.pore, me.m, sizing,
+        carnet::InkLocalOut o = carnet::inkLocal(h, pig, st.xyz, ld.w, shallow, me.grain, me.pore, me.m, sizing,
                                                U.surface, me.dt);
 
         float4 ol = oil.read(c);
         float4 sf = surf.read(c);
         // Water over a water-soluble lead's marks takes their colour up.
-        if (o.h > splat::INK_HWET && sf.x > 0.0f) {
+        if (o.h > carnet::INK_HWET && sf.x > 0.0f) {
             float share = soluble.read(c).x;
             if (share > 0.0f) {
                 float3 colour = h > 0.0f ? ld.xyz : lead.read(c).xyz;
-                splat::SolubleOut so = splat::pencilDissolve(sf.x, share, colour, o.h,
-                                                             splat::paintCoverAt(sf, ol), me.dt);
+                carnet::SolubleOut so = carnet::pencilDissolve(sf.x, share, colour, o.h,
+                                                             carnet::paintCoverAt(sf, ol), me.dt);
                 if (so.g != sf.x) {
                     o.p += so.pigment;
                     sf.x = so.g;
@@ -412,30 +412,30 @@ kernel void k_inkFine(constant SplatUniforms& U                     [[buffer(BUF
             }
         }
         if (ol.w > 0.0f && o.h > 0.0f) {
-            splat::InkIntoPaint ip = splat::inkIntoPaint(ol.xyz, ol.w, o.p, me.dt);
+            carnet::InkIntoPaint ip = carnet::inkIntoPaint(ol.xyz, ol.w, o.p, me.dt);
             o.p = ip.p;
-            oil.write(splat::f4(ip.paint, ol.w), c);
+            oil.write(carnet::f4(ip.paint, ol.w), c);
         }
         uint seed = ditherSeed(p, U);
-        inkNext.write(splat::halfDither(splat::f4(o.p, o.h), seed), c);
+        inkNext.write(carnet::halfDither(carnet::f4(o.p, o.h), seed), c);
         if (o.stainAdd.x != 0.0f || o.stainAdd.y != 0.0f || o.stainAdd.z != 0.0f) {
             if (h <= 0.0f) st = stain.read(c);
-            stain.write(splat::halfDither(splat::f4(max(st.xyz + o.stainAdd, float3(0.0f)), st.w), seed + 7U), c);
+            stain.write(carnet::halfDither(carnet::f4(max(st.xyz + o.stainAdd, float3(0.0f)), st.w), seed + 7U), c);
         }
-        if (h > 0.0f && o.open != ld.w) lead.write(splat::f4(ld.xyz, o.open), c);
+        if (h > 0.0f && o.open != ld.w) lead.write(carnet::f4(ld.xyz, o.open), c);
         // Full-rate steps only for visible transport: the coarse flow is
         // moving this water, or the wet front just advanced. Slow leveling
         // and rim flow in a drying film are fine at the settled rate.
         uint bits = 0u;
-        if (o.h > 0.0f) bits |= uint(SPLAT_TILE_WET) | uint(SPLAT_TILE_CHANGED);
-        bool carried = me.h > 0.0f && length(me.u) > splat::INK_FLOWING * U.surface.resScale;
-        bool advanced = me.h <= splat::INK_HWET && o.h > splat::INK_HWET;
-        bool stirred = splat::inkStirred(me, l, r, up, dn, U.surface) || splat::inkUnlevel(me, l, r, up, dn);
-        if (carried || advanced || stirred) bits |= uint(SPLAT_TILE_FLOWING);
+        if (o.h > 0.0f) bits |= uint(CARNET_TILE_WET) | uint(CARNET_TILE_CHANGED);
+        bool carried = me.h > 0.0f && length(me.u) > carnet::INK_FLOWING * U.surface.resScale;
+        bool advanced = me.h <= carnet::INK_HWET && o.h > carnet::INK_HWET;
+        bool stirred = carnet::inkStirred(me, l, r, up, dn, U.surface) || carnet::inkUnlevel(me, l, r, up, dn);
+        if (carried || advanced || stirred) bits |= uint(CARNET_TILE_FLOWING);
         // A cell that just dried still needs its final stain composited.
-        if (me.h > 0.0f || moved > 0.0f) bits |= uint(SPLAT_TILE_CHANGED);
+        if (me.h > 0.0f || moved > 0.0f) bits |= uint(CARNET_TILE_CHANGED);
         if (bits != 0u) atomic_fetch_or_explicit(&tileFlags, bits, memory_order_relaxed);
-        reduced = splat::f4(o.h, o.h > 0.0f ? 1.0f : 0.0f, o.absorbed, ol.w + sf.z);
+        reduced = carnet::f4(o.h, o.h > 0.0f ? 1.0f : 0.0f, o.absorbed, ol.w + sf.z);
     }
 
     // Reduce 4 x 4 blocks to the coarse grid, reusing the cell cache.
@@ -443,19 +443,19 @@ kernel void k_inkFine(constant SplatUniforms& U                     [[buffer(BUF
     cells[i].p = reduced.xyz;
     cells[i].h = reduced.w;
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    constexpr uint blocks = SPLAT_TILE_SIZE / SPLAT_INK_COARSE;
+    constexpr uint blocks = CARNET_TILE_SIZE / CARNET_INK_COARSE;
     if (lane < blocks * blocks) {
         uint bx = lane % blocks, by = lane / blocks;
         float4 sum = float4(0.0f);
-        for (uint y = 0; y < uint(SPLAT_INK_COARSE); ++y) {
-            for (uint x = 0; x < uint(SPLAT_INK_COARSE); ++x) {
-                uint k = (by * SPLAT_INK_COARSE + y + 1) * side + bx * SPLAT_INK_COARSE + x + 1;
-                sum += splat::f4(cells[k].p, cells[k].h);
+        for (uint y = 0; y < uint(CARNET_INK_COARSE); ++y) {
+            for (uint x = 0; x < uint(CARNET_INK_COARSE); ++x) {
+                uint k = (by * CARNET_INK_COARSE + y + 1) * side + bx * CARNET_INK_COARSE + x + 1;
+                sum += carnet::f4(cells[k].p, cells[k].h);
             }
         }
-        int2 cc = origin / SPLAT_INK_COARSE + splat::i2(int(bx), int(by));
+        int2 cc = origin / CARNET_INK_COARSE + carnet::i2(int(bx), int(by));
         if (cc.x < U.coarseW && cc.y < U.coarseH) {
-            cwater.write(sum / float(SPLAT_INK_COARSE * SPLAT_INK_COARSE), splat::toU2(cc));
+            cwater.write(sum / float(CARNET_INK_COARSE * CARNET_INK_COARSE), carnet::toU2(cc));
         }
     }
     if (lane == 0) {
@@ -464,7 +464,7 @@ kernel void k_inkFine(constant SplatUniforms& U                     [[buffer(BUF
 }
 
 // Copy the fine pass result back for the tiles it covered.
-kernel void k_inkCopy(constant SplatUniforms& U                [[buffer(BUF_UNIFORMS)]],
+kernel void k_inkCopy(constant CarnetUniforms& U                [[buffer(BUF_UNIFORMS)]],
                       device const uint* tiles                  [[buffer(BUF_TILES)]],
                       texture2d<float, access::read> inkNext    [[texture(TEX_INK_NEXT)]],
                       texture2d<float, access::write> ink       [[texture(TEX_INK)]],
@@ -473,7 +473,7 @@ kernel void k_inkCopy(constant SplatUniforms& U                [[buffer(BUF_UNIF
 {
     int2 p = tilePixel(tiles[tg.x], tid);
     if (!insideCanvas(p, U)) return;
-    uint2 c = splat::toU2(p);
+    uint2 c = carnet::toU2(p);
     ink.write(inkNext.read(c), c);
 }
 
@@ -483,33 +483,33 @@ kernel void k_inkCopy(constant SplatUniforms& U                [[buffer(BUF_UNIF
 // list entry says the fine pass ran on that tile this frame, so its mean
 // absorbed water is fresh and must be added to the fibres exactly once.
 // ---------------------------------------------------------------------------
-static inline splat::InkCoarse coarseCell(int2 q, constant SplatUniforms& U, device const float* tileDt,
+static inline carnet::InkCoarse coarseCell(int2 q, constant CarnetUniforms& U, device const float* tileDt,
                                           texture2d<float, access::read> cwater,
                                           texture2d<float, access::read> cpaper)
 {
-    splat::InkCoarse c;
+    carnet::InkCoarse c;
     c.h = 0.0f; c.frac = 0.0f; c.head = 0.0f;
     if (q.x < 0 || q.y < 0 || q.x >= U.coarseW || q.y >= U.coarseH) return c;
-    int2 fine = clampToCanvas(q * SPLAT_INK_COARSE, U);
+    int2 fine = clampToCanvas(q * CARNET_INK_COARSE, U);
     if (tileDt[tileIndexOf(fine, U)] <= 0.0f) return c;
-    uint2 cq = splat::toU2(q);
-    return splat::inkCoarseMake(cwater.read(cq), cpaper.read(cq), U.surface);
+    uint2 cq = carnet::toU2(q);
+    return carnet::inkCoarseMake(cwater.read(cq), cpaper.read(cq), U.surface);
 }
 
-static inline float coarseMoisture(int2 q, float fallback, constant SplatUniforms& U,
+static inline float coarseMoisture(int2 q, float fallback, constant CarnetUniforms& U,
                                    texture2d<float, access::read> field)
 {
     if (q.x < 0 || q.y < 0 || q.x >= U.coarseW || q.y >= U.coarseH) return fallback;
-    return field.read(splat::toU2(q)).z;
+    return field.read(carnet::toU2(q)).z;
 }
 
-static inline float coarseStir(int2 q, constant SplatUniforms& U, texture2d<float, access::read> field)
+static inline float coarseStir(int2 q, constant CarnetUniforms& U, texture2d<float, access::read> field)
 {
     if (q.x < 0 || q.y < 0 || q.x >= U.coarseW || q.y >= U.coarseH) return 0.0f;
-    return field.read(splat::toU2(q)).w;
+    return field.read(carnet::toU2(q)).w;
 }
 
-kernel void k_inkCoarse(constant SplatUniforms& U                  [[buffer(BUF_UNIFORMS)]],
+kernel void k_inkCoarse(constant CarnetUniforms& U                  [[buffer(BUF_UNIFORMS)]],
                         device const uint* tiles                    [[buffer(BUF_TILES)]],
                         device uchar* flags                         [[buffer(BUF_WET_FLAGS)]],
                         device const float* tileDt                  [[buffer(BUF_TILE_DT)]],
@@ -521,81 +521,81 @@ kernel void k_inkCoarse(constant SplatUniforms& U                  [[buffer(BUF_
                         uint2 tid [[thread_position_in_threadgroup]])
 {
     threadgroup atomic_uint moist;
-    uint lane = tid.y * SPLAT_INK_COARSE + tid.x;
+    uint lane = tid.y * CARNET_INK_COARSE + tid.x;
     if (lane == 0) atomic_store_explicit(&moist, 0u, memory_order_relaxed);
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
     uint packed = tiles[tg.x];
     bool fineRan = (packed & 0x80000000u) != 0u;
     int2 origin = tilePixel(packed, uint2(0));
-    int2 q = origin / SPLAT_INK_COARSE + splat::toI2(tid);
+    int2 q = origin / CARNET_INK_COARSE + carnet::toI2(tid);
     if (q.x < U.coarseW && q.y < U.coarseH) {
         float dt = tileDt[tileIndexOf(clampToCanvas(origin, U), U)];
-        uint2 cq = splat::toU2(q);
+        uint2 cq = carnet::toU2(q);
         float4 w = cwater.read(cq);
         float4 cp = cpaper.read(cq);
-        splat::InkCoarse me = splat::inkCoarseMake(w, cp, U.surface);
-        float vl = splat::inkCoarseFace(coarseCell(q + splat::i2(-1, 0), U, tileDt, cwater, cpaper), me, U.surface);
-        float vr = splat::inkCoarseFace(me, coarseCell(q + splat::i2(1, 0), U, tileDt, cwater, cpaper), U.surface);
-        float vu = splat::inkCoarseFace(coarseCell(q + splat::i2(0, -1), U, tileDt, cwater, cpaper), me, U.surface);
-        float vd = splat::inkCoarseFace(me, coarseCell(q + splat::i2(0, 1), U, tileDt, cwater, cpaper), U.surface);
-        float2 u = me.frac > 0.0f ? splat::f2(0.5f * (vl + vr), 0.5f * (vu + vd)) : float2(0.0f);
+        carnet::InkCoarse me = carnet::inkCoarseMake(w, cp, U.surface);
+        float vl = carnet::inkCoarseFace(coarseCell(q + carnet::i2(-1, 0), U, tileDt, cwater, cpaper), me, U.surface);
+        float vr = carnet::inkCoarseFace(me, coarseCell(q + carnet::i2(1, 0), U, tileDt, cwater, cpaper), U.surface);
+        float vu = carnet::inkCoarseFace(coarseCell(q + carnet::i2(0, -1), U, tileDt, cwater, cpaper), me, U.surface);
+        float vd = carnet::inkCoarseFace(me, coarseCell(q + carnet::i2(0, 1), U, tileDt, cwater, cpaper), U.surface);
+        float2 u = me.frac > 0.0f ? carnet::f2(0.5f * (vl + vr), 0.5f * (vu + vd)) : float2(0.0f);
 
         float m = field.read(cq).z;
-        float m2 = splat::inkMoisture(m,
-                                      coarseMoisture(q + splat::i2(-1, 0), m, U, field),
-                                      coarseMoisture(q + splat::i2(1, 0), m, U, field),
-                                      coarseMoisture(q + splat::i2(0, -1), m, U, field),
-                                      coarseMoisture(q + splat::i2(0, 1), m, U, field),
+        float m2 = carnet::inkMoisture(m,
+                                      coarseMoisture(q + carnet::i2(-1, 0), m, U, field),
+                                      coarseMoisture(q + carnet::i2(1, 0), m, U, field),
+                                      coarseMoisture(q + carnet::i2(0, -1), m, U, field),
+                                      coarseMoisture(q + carnet::i2(0, 1), m, U, field),
                                       fineRan ? w.z : 0.0f, me.frac > 0.0f, cp.y, U.surface, dt);
-        float stir = splat::inkStirNext(field.read(cq).w, coarseStir(q + splat::i2(-1, 0), U, field),
-                                        coarseStir(q + splat::i2(1, 0), U, field),
-                                        coarseStir(q + splat::i2(0, -1), U, field),
-                                        coarseStir(q + splat::i2(0, 1), U, field), me.frac > 0.0f, me.h, dt);
-        uint seed = splat::hash2i(q.x, q.y, uint(U.seed * 16777216.0f) + 11U);
-        fieldNext.write(splat::halfDither(splat::f4(u, m2, stir), seed), cq);
-        if (m2 > 0.0f) atomic_store_explicit(&moist, uint(SPLAT_TILE_MOIST), memory_order_relaxed);
+        float stir = carnet::inkStirNext(field.read(cq).w, coarseStir(q + carnet::i2(-1, 0), U, field),
+                                        coarseStir(q + carnet::i2(1, 0), U, field),
+                                        coarseStir(q + carnet::i2(0, -1), U, field),
+                                        coarseStir(q + carnet::i2(0, 1), U, field), me.frac > 0.0f, me.h, dt);
+        uint seed = carnet::hash2i(q.x, q.y, uint(U.seed * 16777216.0f) + 11U);
+        fieldNext.write(carnet::halfDither(carnet::f4(u, m2, stir), seed), cq);
+        if (m2 > 0.0f) atomic_store_explicit(&moist, uint(CARNET_TILE_MOIST), memory_order_relaxed);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (lane == 0) flags[tg.x] = uchar(atomic_load_explicit(&moist, memory_order_relaxed));
 }
 
 // Copy the coarse pass result back for the tiles it covered.
-kernel void k_coarseCopy(constant SplatUniforms& U                [[buffer(BUF_UNIFORMS)]],
+kernel void k_coarseCopy(constant CarnetUniforms& U                [[buffer(BUF_UNIFORMS)]],
                          device const uint* tiles                  [[buffer(BUF_TILES)]],
                          texture2d<float, access::read> fieldNext  [[texture(TEX_CFIELD_NEXT)]],
                          texture2d<float, access::write> field     [[texture(TEX_CFIELD)]],
                          uint2 tg  [[threadgroup_position_in_grid]],
                          uint2 tid [[thread_position_in_threadgroup]])
 {
-    int2 q = tilePixel(tiles[tg.x], uint2(0)) / SPLAT_INK_COARSE + splat::toI2(tid);
+    int2 q = tilePixel(tiles[tg.x], uint2(0)) / CARNET_INK_COARSE + carnet::toI2(tid);
     if (q.x >= U.coarseW || q.y >= U.coarseH) return;
-    uint2 cq = splat::toU2(q);
+    uint2 cq = carnet::toU2(q);
     field.write(fieldNext.read(cq), cq);
 }
 
 // ---------------------------------------------------------------------------
-// Oil brush: load fresh paint. Dispatched over SPLAT_BRUSH_RES^2.
+// Oil brush: load fresh paint. Dispatched over CARNET_BRUSH_RES^2.
 // ---------------------------------------------------------------------------
-kernel void k_oilBrushLoad(constant SplatUniforms& U                   [[buffer(BUF_UNIFORMS)]],
+kernel void k_oilBrushLoad(constant CarnetUniforms& U                   [[buffer(BUF_UNIFORMS)]],
                            texture2d<float, access::write> brushOut     [[texture(TEX_BRUSH_OUT)]],
                            texture2d<float, access::write> brushInkOut  [[texture(TEX_BRUSH_INK_OUT)]],
                            texture2d<float, access::write> brushLeadOut [[texture(TEX_BRUSH_LEAD_OUT)]],
                            uint2 gid [[thread_position_in_grid]])
 {
-    if (gid.x >= uint(SPLAT_BRUSH_RES) || gid.y >= uint(SPLAT_BRUSH_RES)) return;
-    float2 uv = (splat::toF2(gid) + 0.5f) / float(SPLAT_BRUSH_RES) * 2.0f - 1.0f;
+    if (gid.x >= uint(CARNET_BRUSH_RES) || gid.y >= uint(CARNET_BRUSH_RES)) return;
+    float2 uv = (carnet::toF2(gid) + 0.5f) / float(CARNET_BRUSH_RES) * 2.0f - 1.0f;
     brushLeadOut.write(float4(0.0f), gid);
-    if (U.flags == SPLAT_EXCHANGE_SPONGE) {
+    if (U.flags == CARNET_EXCHANGE_SPONGE) {
         // A clean sponge: it carries nothing until it touches the canvas.
         brushOut.write(float4(0.0f), gid);
         brushInkOut.write(float4(0.0f), gid);
-    } else if (U.flags == SPLAT_EXCHANGE_INK) {
+    } else if (U.flags == CARNET_EXCHANGE_INK) {
         // Ink brush: no paint, its tip full of its own ink or water.
         brushOut.write(float4(0.0f), gid);
-        brushInkOut.write(splat::inkBrushLoadTexel(U.tool, U.dab.reservoir), gid);
+        brushInkOut.write(carnet::inkBrushLoadTexel(U.tool, U.dab.reservoir), gid);
     } else {
-        brushOut.write(splat::oilBrushLoadTexel(uv, U.tool, U.dab.seed), gid);
+        brushOut.write(carnet::oilBrushLoadTexel(uv, U.tool, U.dab.seed), gid);
         brushInkOut.write(float4(0.0f), gid);
     }
 }
@@ -603,42 +603,42 @@ kernel void k_oilBrushLoad(constant SplatUniforms& U                   [[buffer(
 // Bilinear read of the ink carried by the brush at brush-space uv.
 static inline float4 sampleBrushInk(texture2d<float, access::read> brush, float2 uv)
 {
-    float res = float(SPLAT_BRUSH_RES);
+    float res = float(CARNET_BRUSH_RES);
     float2 tc = (uv * 0.5f + 0.5f) * res - 0.5f;
     float2 f0 = floor(tc);
     float2 f = tc - f0;
-    int2 i0 = splat::toI2(f0);
+    int2 i0 = carnet::toI2(f0);
     float4 acc = float4(0.0f);
     for (int j = 0; j < 2; ++j) {
         for (int i = 0; i < 2; ++i) {
-            int2 q = splat::i2(clamp(i0.x + i, 0, SPLAT_BRUSH_RES - 1), clamp(i0.y + j, 0, SPLAT_BRUSH_RES - 1));
+            int2 q = carnet::i2(clamp(i0.x + i, 0, CARNET_BRUSH_RES - 1), clamp(i0.y + j, 0, CARNET_BRUSH_RES - 1));
             float w = (i == 0 ? 1.0f - f.x : f.x) * (j == 0 ? 1.0f - f.y : f.y);
-            acc += brush.read(splat::toU2(q)) * w;
+            acc += brush.read(carnet::toU2(q)) * w;
         }
     }
     return acc;
 }
 
 // Premultiplied bilinear read of the brush buffer at brush-space uv.
-static inline splat::OilSide sampleBrush(texture2d<float, access::read> brush, float2 uv)
+static inline carnet::OilSide sampleBrush(texture2d<float, access::read> brush, float2 uv)
 {
-    float res = float(SPLAT_BRUSH_RES);
+    float res = float(CARNET_BRUSH_RES);
     float2 tc = (uv * 0.5f + 0.5f) * res - 0.5f;
     float2 f0 = floor(tc);
     float2 f = tc - f0;
-    int2 i0 = splat::toI2(f0);
+    int2 i0 = carnet::toI2(f0);
     float4 acc = float4(0.0f);
     float wsum = 0.0f;
     for (int j = 0; j < 2; ++j) {
         for (int i = 0; i < 2; ++i) {
-            int2 q = splat::i2(clamp(i0.x + i, 0, SPLAT_BRUSH_RES - 1), clamp(i0.y + j, 0, SPLAT_BRUSH_RES - 1));
+            int2 q = carnet::i2(clamp(i0.x + i, 0, CARNET_BRUSH_RES - 1), clamp(i0.y + j, 0, CARNET_BRUSH_RES - 1));
             float w = (i == 0 ? 1.0f - f.x : f.x) * (j == 0 ? 1.0f - f.y : f.y);
-            float4 t = brush.read(splat::toU2(q));
-            acc += splat::f4(t.xyz * t.w, t.w) * w;
+            float4 t = brush.read(carnet::toU2(q));
+            acc += carnet::f4(t.xyz * t.w, t.w) * w;
             wsum += w;
         }
     }
-    splat::OilSide s;
+    carnet::OilSide s;
     s.v = acc.w / max(wsum, 1e-6f);
     s.c = acc.w > 1e-6f ? acc.xyz / acc.w : float3(0.0f);
     return s;
@@ -647,12 +647,12 @@ static inline splat::OilSide sampleBrush(texture2d<float, access::read> brush, f
 // ---------------------------------------------------------------------------
 // Brush dab, brush side: every brush texel trades paint and wet ink with
 // the canvas point beneath it, then the brush is topped up from its belly.
-// U.flags selects SPLAT_EXCHANGE_OIL (oil brush: refills paint, carries
-// ink) or SPLAT_EXCHANGE_INK (ink brush: its tip liquid mixes with wet ink
+// U.flags selects CARNET_EXCHANGE_OIL (oil brush: refills paint, carries
+// ink) or CARNET_EXCHANGE_INK (ink brush: its tip liquid mixes with wet ink
 // and it drags wet paint; its own fresh ink is laid by k_inkDeposit). Run
 // before k_oilCanvas for the same dab; both read the same old state.
 // ---------------------------------------------------------------------------
-kernel void k_oilBrush(constant SplatUniforms& U                     [[buffer(BUF_UNIFORMS)]],
+kernel void k_oilBrush(constant CarnetUniforms& U                     [[buffer(BUF_UNIFORMS)]],
                        texture2d<float, access::read> paper           [[texture(TEX_PAPER)]],
                        texture2d<float, access::read> base            [[texture(TEX_BASE)]],
                        texture2d<float, access::read> surf            [[texture(TEX_SURF)]],
@@ -669,11 +669,11 @@ kernel void k_oilBrush(constant SplatUniforms& U                     [[buffer(BU
                        texture2d<float, access::read> soluble         [[texture(TEX_SOLUBLE)]],
                        uint2 gid [[thread_position_in_grid]])
 {
-    if (gid.x >= uint(SPLAT_BRUSH_RES) || gid.y >= uint(SPLAT_BRUSH_RES)) return;
-    bool oilMode = U.flags == SPLAT_EXCHANGE_OIL;
-    float2 uv = (splat::toF2(gid) + 0.5f) / float(SPLAT_BRUSH_RES) * 2.0f - 1.0f;
+    if (gid.x >= uint(CARNET_BRUSH_RES) || gid.y >= uint(CARNET_BRUSH_RES)) return;
+    bool oilMode = U.flags == CARNET_EXCHANGE_OIL;
+    float2 uv = (carnet::toF2(gid) + 0.5f) / float(CARNET_BRUSH_RES) * 2.0f - 1.0f;
     float4 b = brushIn.read(gid);
-    splat::OilSide brush;
+    carnet::OilSide brush;
     brush.c = b.xyz;
     brush.v = b.w;
     float4 carried = brushInkIn.read(gid);
@@ -681,60 +681,60 @@ kernel void k_oilBrush(constant SplatUniforms& U                     [[buffer(BU
 
     float R = U.tool.radius;
     float pr = saturate(U.dab.pressure);
-    float2 q = uv / splat::oilFootprint(pr);
-    float2 x = splat::oilCanvasPoint(uv, U.dab, R);
-    int2 p = splat::toI2(floor(x));
-    if (U.flags == SPLAT_EXCHANGE_SPONGE) {
+    float2 q = uv / carnet::oilFootprint(pr);
+    float2 x = carnet::oilCanvasPoint(uv, U.dab, R);
+    int2 p = carnet::toI2(floor(x));
+    if (U.flags == CARNET_EXCHANGE_SPONGE) {
         // Sponge: works wet paint as an empty oil brush does, smears wet
         // ink, smudges pencil; no refill.
         if (insideCanvas(p, U)) {
-            uint2 c = splat::toU2(p);
-            float bear = splat::spongeBear(x, U.dab, U.tool);
-            float k = bear > 0.0f ? bear * splat::spongeFace(x, U.dab, U.tool, U.surface) : 0.0f;
+            uint2 c = carnet::toU2(p);
+            float bear = carnet::spongeBear(x, U.dab, U.tool);
+            float k = bear > 0.0f ? bear * carnet::spongeFace(x, U.dab, U.tool, U.surface) : 0.0f;
             if (bear > 0.002f) {
                 float4 ol = oil.read(c);
                 if (k > 0.002f && (ol.w > 0.0f || brush.v > 0.0f)) {
-                    splat::OilBakeOut bk = splat::oilBake(base.read(c), ol.xyz, stain.read(c), 0.0f, float3(0.0f));
-                    splat::OilSide canvas = splat::oilCanvasForPickup(bk.oil, ol.w, 0.0f, float3(0.0f));
-                    float2 qs = uv * (R / splat::inkSpongeRadius(pr, U.tool));
-                    brush = splat::oilBrushExchange(k * splat::SPONGE_OIL_WORK, qs, pr, canvas, brush);
+                    carnet::OilBakeOut bk = carnet::oilBake(base.read(c), ol.xyz, stain.read(c), 0.0f, float3(0.0f));
+                    carnet::OilSide canvas = carnet::oilCanvasForPickup(bk.oil, ol.w, 0.0f, float3(0.0f));
+                    float2 qs = uv * (R / carnet::inkSpongeRadius(pr, U.tool));
+                    brush = carnet::oilBrushExchange(k * carnet::SPONGE_OIL_WORK, qs, pr, canvas, brush);
                 }
-                carried = splat::spongeInkWork(k, ink.read(c), carried).brush;
+                carried = carnet::spongeInkWork(k, ink.read(c), carried).brush;
                 // Graphite under wet paint is out of reach.
                 if (ol.w <= 0.0f) {
                     float4 ld = lead.read(c);
-                    carriedLead = splat::spongeLeadWork(splat::spongeLeadContact(bear, k),
-                                                        splat::f4(ld.xyz, surf.read(c).x), carriedLead).brush;
+                    carriedLead = carnet::spongeLeadWork(carnet::spongeLeadContact(bear, k),
+                                                        carnet::f4(ld.xyz, surf.read(c).x), carriedLead).brush;
                 }
             }
         }
-        brushOut.write(splat::f4(brush.c, brush.v), gid);
+        brushOut.write(carnet::f4(brush.c, brush.v), gid);
         brushInkOut.write(carried, gid);
         brushLeadOut.write(carriedLead, gid);
         return;
     }
     if (insideCanvas(p, U)) {
-        uint2 c = splat::toU2(p);
+        uint2 c = carnet::toU2(p);
         float4 pa = paper.read(c);
         float4 sf = surf.read(c);
         float4 ol = oil.read(c);
-        float k = oilMode ? splat::oilContact(uv, U.dab, U.tool, pa.x, ol.w + sf.z, brush.v, U.surface)
-                          : splat::inkBrushContact(x, U.dab, U.tool, U.surface);
-        float body = oilMode ? 0.0f : splat::inkBrushBody(x, U.dab, U.tool, U.surface);
+        float k = oilMode ? carnet::oilContact(uv, U.dab, U.tool, pa.x, ol.w + sf.z, brush.v, U.surface)
+                          : carnet::inkBrushContact(x, U.dab, U.tool, U.surface);
+        float body = oilMode ? 0.0f : carnet::inkBrushBody(x, U.dab, U.tool, U.surface);
         if (max(k, body) > 0.002f) {
             if (k > 0.002f && (oilMode || ol.w > 0.0f || brush.v > 0.0f)) {
                 // Dry ink and pencil under the paint, as the canvas side bakes them.
-                splat::OilBakeOut bk = splat::oilBake(base.read(c), ol.xyz, stain.read(c), 0.0f, float3(0.0f));
-                splat::OilSide canvas = splat::oilCanvasForPickup(bk.oil, ol.w, sf.x, lead.read(c).xyz);
-                brush = splat::oilBrushExchange(k, q, pr, canvas, brush);
+                carnet::OilBakeOut bk = carnet::oilBake(base.read(c), ol.xyz, stain.read(c), 0.0f, float3(0.0f));
+                carnet::OilSide canvas = carnet::oilCanvasForPickup(bk.oil, ol.w, sf.x, lead.read(c).xyz);
+                brush = carnet::oilBrushExchange(k, q, pr, canvas, brush);
             }
             if (oilMode) {
-                carried = splat::brushInkExchange(k, ink.read(c), carried).brush;
+                carried = carnet::brushInkExchange(k, ink.read(c), carried).brush;
                 // Ink in the bristles works into the paint they hold.
                 if (brush.v > 0.0f) {
                     float share = saturate(k * 0.12f);
-                    brush.c = splat::inkTint(brush.c, brush.v, carried.xyz * share);
-                    carried = splat::f4(carried.xyz * (1.0f - share), carried.w);
+                    brush.c = carnet::inkTint(brush.c, brush.v, carried.xyz * share);
+                    carried = carnet::f4(carried.xyz * (1.0f - share), carried.w);
                 }
             } else {
                 // A soluble lead under the brush dissolves into the film
@@ -743,24 +743,24 @@ kernel void k_oilBrush(constant SplatUniforms& U                     [[buffer(BU
                 float work = 1.0f;
                 if (sf.x > 0.0f) {
                     float share = soluble.read(c).x;
-                    splat::SolubleOut so = splat::pencilBrushDissolve(max(k, body), sf.x, share,
+                    carnet::SolubleOut so = carnet::pencilBrushDissolve(max(k, body), sf.x, share,
                                                                       lead.read(c).xyz, U.tool,
-                                                                      splat::paintCoverAt(sf, ol));
-                    here = splat::f4(here.xyz + so.pigment, here.w);
-                    work = splat::solubleBrushWork(share, U.tool);
+                                                                      carnet::paintCoverAt(sf, ol));
+                    here = carnet::f4(here.xyz + so.pigment, here.w);
+                    work = carnet::solubleBrushWork(share, U.tool);
                 }
-                carried = splat::inkBrushWork(k * work, body * work, here, carried, U.tool).brush;
+                carried = carnet::inkBrushWork(k * work, body * work, here, carried, U.tool).brush;
             }
         }
     }
     if (oilMode) {
-        float bristle = splat::oilBristles(uv, U.tool.bristles, U.dab.seed, 1.0f,
+        float bristle = carnet::oilBristles(uv, U.tool.bristles, U.dab.seed, 1.0f,
                                            U.dab.travel / max(U.tool.radius, 1.0f));
-        brush = splat::oilRefill(brush, U.tool.color.xyz, U.dab.reservoir, bristle);
+        brush = carnet::oilRefill(brush, U.tool.color.xyz, U.dab.reservoir, bristle);
     } else {
-        carried = splat::inkBrushFlush(carried, U.tool, U.dab.reservoir);
+        carried = carnet::inkBrushFlush(carried, U.tool, U.dab.reservoir);
     }
-    brushOut.write(splat::f4(brush.c, brush.v), gid);
+    brushOut.write(carnet::f4(brush.c, brush.v), gid);
     brushInkOut.write(carried, gid);
     brushLeadOut.write(carriedLead, gid);
 }
@@ -771,7 +771,7 @@ kernel void k_oilBrush(constant SplatUniforms& U                     [[buffer(BU
 // oil brush and worked into the paint where much paint is laid; under the
 // ink brush it mixes with the liquid in the tip.
 // ---------------------------------------------------------------------------
-kernel void k_oilCanvas(constant SplatUniforms& U                     [[buffer(BUF_UNIFORMS)]],
+kernel void k_oilCanvas(constant CarnetUniforms& U                     [[buffer(BUF_UNIFORMS)]],
                         texture2d<float, access::read> paper           [[texture(TEX_PAPER)]],
                         texture2d<float, access::read_write> base      [[texture(TEX_BASE)]],
                         texture2d<float, access::read_write> surf      [[texture(TEX_SURF)]],
@@ -787,45 +787,45 @@ kernel void k_oilCanvas(constant SplatUniforms& U                     [[buffer(B
                         uint2 gid [[thread_position_in_grid]])
 {
     if (int(gid.x) >= U.rectSize.x || int(gid.y) >= U.rectSize.y) return;
-    int2 p = U.rectOrigin + splat::toI2(gid);
+    int2 p = U.rectOrigin + carnet::toI2(gid);
     if (!insideCanvas(p, U)) return;
-    uint2 c = splat::toU2(p);
-    float2 x = splat::toF2(p) + 0.5f;
-    bool oilMode = U.flags == SPLAT_EXCHANGE_OIL;
-    bool spongeMode = U.flags == SPLAT_EXCHANGE_SPONGE;
+    uint2 c = carnet::toU2(p);
+    float2 x = carnet::toF2(p) + 0.5f;
+    bool oilMode = U.flags == CARNET_EXCHANGE_OIL;
+    bool spongeMode = U.flags == CARNET_EXCHANGE_SPONGE;
 
     float R = U.tool.radius;
-    float2 uv = splat::oilLocal(x, U.dab, R);
+    float2 uv = carnet::oilLocal(x, U.dab, R);
     if (abs(uv.x) >= 1.0f || abs(uv.y) >= 1.0f) return;
 
-    splat::OilSide brush = sampleBrush(brushIn, uv);
+    carnet::OilSide brush = sampleBrush(brushIn, uv);
     float4 pa = paper.read(c);
     float4 sf = surf.read(c);
     float4 ol = oil.read(c);
-    float bear = spongeMode ? splat::spongeBear(x, U.dab, U.tool) : 0.0f;
-    float k = spongeMode ? (bear > 0.0f ? bear * splat::spongeFace(x, U.dab, U.tool, U.surface) : 0.0f)
-            : oilMode ? splat::oilContact(uv, U.dab, U.tool, pa.x, ol.w + sf.z, brush.v, U.surface)
-                      : splat::inkBrushContact(x, U.dab, U.tool, U.surface);
-    float body = oilMode || spongeMode ? 0.0f : splat::inkBrushBody(x, U.dab, U.tool, U.surface);
+    float bear = spongeMode ? carnet::spongeBear(x, U.dab, U.tool) : 0.0f;
+    float k = spongeMode ? (bear > 0.0f ? bear * carnet::spongeFace(x, U.dab, U.tool, U.surface) : 0.0f)
+            : oilMode ? carnet::oilContact(uv, U.dab, U.tool, pa.x, ol.w + sf.z, brush.v, U.surface)
+                      : carnet::inkBrushContact(x, U.dab, U.tool, U.surface);
+    float body = oilMode || spongeMode ? 0.0f : carnet::inkBrushBody(x, U.dab, U.tool, U.surface);
     if (max(max(k, body), bear) <= 0.002f) return;
 
     float pr = saturate(U.dab.pressure);
-    float2 q = spongeMode ? uv * (R / splat::inkSpongeRadius(pr, U.tool)) : uv / splat::oilFootprint(pr);
+    float2 q = spongeMode ? uv * (R / carnet::inkSpongeRadius(pr, U.tool)) : uv / carnet::oilFootprint(pr);
     float4 wet = ink.read(c);
     float4 st = stain.read(c);
     float4 ld = lead.read(c);
     uint seed = ditherSeed(p, U);
     if (spongeMode) {
         // Wet ink is smeared along; graphite (not under wet paint) smudged.
-        wet = splat::spongeInkWork(k, wet, sampleBrushInk(brushInkIn, uv)).canvas;
+        wet = carnet::spongeInkWork(k, wet, sampleBrushInk(brushInkIn, uv)).canvas;
         bool smudged = false;
         if (ol.w <= 0.0f) {
             float4 carriedLead = sampleBrushInk(brushLeadIn, uv);
             if (sf.x > 0.0f || carriedLead.w > 0.0f) {
-                splat::LeadPair lp = splat::spongeLeadWork(splat::spongeLeadContact(bear, k),
-                                                           splat::f4(ld.xyz, sf.x), carriedLead);
+                carnet::LeadPair lp = carnet::spongeLeadWork(carnet::spongeLeadContact(bear, k),
+                                                           carnet::f4(ld.xyz, sf.x), carriedLead);
                 sf.x = lp.canvas.w;
-                ld = splat::f4(lp.canvas.xyz, ld.w);
+                ld = carnet::f4(lp.canvas.xyz, ld.w);
                 smudged = true;
             }
         }
@@ -834,7 +834,7 @@ kernel void k_oilCanvas(constant SplatUniforms& U                     [[buffer(B
                 surf.write(sf, c);
                 lead.write(ld, c);
             }
-            ink.write(splat::halfDither(wet, seed), c);
+            ink.write(carnet::halfDither(wet, seed), c);
             return;
         }
     } else if (!oilMode) {
@@ -843,64 +843,64 @@ kernel void k_oilCanvas(constant SplatUniforms& U                     [[buffer(B
         float work = 1.0f;
         if (sf.x > 0.0f) {
             float old = soluble.read(c).x;
-            work = splat::solubleBrushWork(old, U.tool);
-            splat::SolubleOut so = splat::pencilBrushDissolve(max(k, body), sf.x, old, ld.xyz, U.tool,
-                                                              splat::paintCoverAt(sf, ol));
+            work = carnet::solubleBrushWork(old, U.tool);
+            carnet::SolubleOut so = carnet::pencilBrushDissolve(max(k, body), sf.x, old, ld.xyz, U.tool,
+                                                              carnet::paintCoverAt(sf, ol));
             if (so.g != sf.x) {
-                wet = splat::f4(wet.xyz + so.pigment, wet.w);
+                wet = carnet::f4(wet.xyz + so.pigment, wet.w);
                 sf.x = so.g;
                 surf.write(sf, c);
                 soluble.write(float4(so.share), c);
             }
         }
-        float share = splat::inkLiftShare(k, coarseAt(field, p, U).z, wet.w, U.tool, U.surface);
+        float share = carnet::inkLiftShare(k, coarseAt(field, p, U).z, wet.w, U.tool, U.surface);
         float3 lifted = max(st.xyz, float3(0.0f)) * share;
         bool lift = share > 0.0f && lifted.x + lifted.y + lifted.z + st.w > 0.0f;
         if (lift) {
-            st = splat::f4(st.xyz - lifted, st.w * (1.0f - share));
-            wet = splat::f4(wet.xyz + lifted, wet.w);
+            st = carnet::f4(st.xyz - lifted, st.w * (1.0f - share));
+            wet = carnet::f4(wet.xyz + lifted, wet.w);
         }
-        wet = splat::inkBrushWork(k * work, body * work, wet, sampleBrushInk(brushInkIn, uv), U.tool).canvas;
+        wet = carnet::inkBrushWork(k * work, body * work, wet, sampleBrushInk(brushInkIn, uv), U.tool).canvas;
         if ((ol.w <= 0.0f && brush.v <= 0.0f) || k <= 0.002f) {
-            if (lift) stain.write(splat::halfDither(st, seed + 7U), c);
-            ink.write(splat::halfDither(wet, seed), c);
+            if (lift) stain.write(carnet::halfDither(st, seed + 7U), c);
+            ink.write(carnet::halfDither(wet, seed), c);
             return;
         }
     }
 
     float4 bs = base.read(c);
-    splat::OilBakeOut bk = splat::oilBake(bs, ol.xyz, st, sf.x, ld.xyz);
-    splat::OilSide canvas;
+    carnet::OilBakeOut bk = carnet::oilBake(bs, ol.xyz, st, sf.x, ld.xyz);
+    carnet::OilSide canvas;
     canvas.c = bk.oil;
     canvas.v = ol.w;
     float before = canvas.v;
-    canvas = splat::oilCanvasExchange(spongeMode ? k * splat::SPONGE_OIL_WORK : k, q, pr, canvas, brush);
-    if (oilMode) wet = splat::brushInkExchange(k, wet, sampleBrushInk(brushInkIn, uv)).canvas;
+    canvas = carnet::oilCanvasExchange(spongeMode ? k * carnet::SPONGE_OIL_WORK : k, q, pr, canvas, brush);
+    if (oilMode) wet = carnet::brushInkExchange(k, wet, sampleBrushInk(brushInkIn, uv)).canvas;
     // Ink under a thick new layer of wet acrylic is worked into it; a brush
     // laying little paint leaves the ink on top, dragged along.
     float laid = max(canvas.v - before, 0.0f);
     if (canvas.v > 0.0f && wet.x + wet.y + wet.z > 0.0f) {
         float share = saturate(laid * 3.0f);
-        canvas.c = splat::inkTint(canvas.c, canvas.v, wet.xyz * share);
+        canvas.c = carnet::inkTint(canvas.c, canvas.v, wet.xyz * share);
         wet = wet * (1.0f - share);
     }
 
-    float relief = oilMode ? splat::oilReliefMix(sf.w, splat::oilReliefOf(U.tool.paintDensity), laid,
+    float relief = oilMode ? carnet::oilReliefMix(sf.w, carnet::oilReliefOf(U.tool.paintDensity), laid,
                                                  canvas.v + sf.z)
                            : sf.w;
     base.write(bk.base, c);
-    oil.write(splat::f4(canvas.c, canvas.v), c);
-    surf.write(splat::f4(0.0f, sf.y, sf.z, relief), c);
+    oil.write(carnet::f4(canvas.c, canvas.v), c);
+    surf.write(carnet::f4(0.0f, sf.y, sf.z, relief), c);
     stain.write(float4(0.0f), c);
-    ink.write(splat::halfDither(wet, seed), c);
+    ink.write(carnet::halfDither(wet, seed), c);
 }
 
 // ---------------------------------------------------------------------------
 // The oil brush loaded with solvent: one dab over its rectangle. It lifts
-// wet and dried paint unevenly (splat::solventLift) and trades nothing
+// wet and dried paint unevenly (carnet::solventLift) and trades nothing
 // with the brush.
 // ---------------------------------------------------------------------------
-kernel void k_solvent(constant SplatUniforms& U                [[buffer(BUF_UNIFORMS)]],
+kernel void k_solvent(constant CarnetUniforms& U                [[buffer(BUF_UNIFORMS)]],
                       texture2d<float, access::read> paper      [[texture(TEX_PAPER)]],
                       texture2d<float, access::read_write> base [[texture(TEX_BASE)]],
                       texture2d<float, access::read_write> surf [[texture(TEX_SURF)]],
@@ -908,31 +908,31 @@ kernel void k_solvent(constant SplatUniforms& U                [[buffer(BUF_UNIF
                       uint2 gid [[thread_position_in_grid]])
 {
     if (int(gid.x) >= U.rectSize.x || int(gid.y) >= U.rectSize.y) return;
-    int2 p = U.rectOrigin + splat::toI2(gid);
+    int2 p = U.rectOrigin + carnet::toI2(gid);
     if (!insideCanvas(p, U)) return;
-    uint2 c = splat::toU2(p);
-    float2 x = splat::toF2(p) + 0.5f;
-    float2 uv = splat::oilLocal(x, U.dab, U.tool.radius);
+    uint2 c = carnet::toU2(p);
+    float2 x = carnet::toF2(p) + 0.5f;
+    float2 uv = carnet::oilLocal(x, U.dab, U.tool.radius);
     if (abs(uv.x) >= 1.0f || abs(uv.y) >= 1.0f) return;
 
     float4 sf = surf.read(c);
     float4 ol = oil.read(c);
     float4 bs = base.read(c);
     if (ol.w <= 0.0f && sf.z <= 0.0f && bs.w >= 1.0f) return;
-    float w = splat::solventWork(x, uv, U.dab, U.tool, paper.read(c).x, ol.w + sf.z, U.surface);
+    float w = carnet::solventWork(x, uv, U.dab, U.tool, paper.read(c).x, ol.w + sf.z, U.surface);
     if (w <= 0.0f) return;
-    splat::SolventOut o = splat::solventLift(w, bs, ol, sf.z);
+    carnet::SolventOut o = carnet::solventLift(w, bs, ol, sf.z);
     base.write(o.base, c);
     oil.write(o.oil, c);
-    surf.write(splat::f4(sf.x, sf.y, o.dryH, sf.w), c);
+    surf.write(carnet::f4(sf.x, sf.y, o.dryH, sf.w), c);
 }
 
 // ---------------------------------------------------------------------------
 // Dry everything now: wet paint becomes part of the base and its relief,
-// suspended ink settles (SPLAT_DRY_INK_ONLY: only the ink). Dispatched
+// suspended ink settles (CARNET_DRY_INK_ONLY: only the ink). Dispatched
 // over candidate wet tiles.
 // ---------------------------------------------------------------------------
-kernel void k_dryAll(constant SplatUniforms& U                   [[buffer(BUF_UNIFORMS)]],
+kernel void k_dryAll(constant CarnetUniforms& U                   [[buffer(BUF_UNIFORMS)]],
                      device const uint* tiles                     [[buffer(BUF_TILES)]],
                      texture2d<float, access::read_write> base    [[texture(TEX_BASE)]],
                      texture2d<float, access::read_write> surf    [[texture(TEX_SURF)]],
@@ -946,25 +946,25 @@ kernel void k_dryAll(constant SplatUniforms& U                   [[buffer(BUF_UN
 {
     int2 p = tilePixel(tiles[tg.x], tid);
     if (!insideCanvas(p, U)) return;
-    uint2 gid = splat::toU2(p);
+    uint2 gid = carnet::toU2(p);
     float4 ol = oil.read(gid);
     float4 wet = inkA.read(gid);
     float4 zero = float4(0.0f);
-    if (ol.w > 0.0f && U.flags != SPLAT_DRY_INK_ONLY) {
+    if (ol.w > 0.0f && U.flags != CARNET_DRY_INK_ONLY) {
         float4 b = base.read(gid);
         float4 sf = surf.read(gid);
-        float cov = splat::oilCoverage(ol.w);
-        base.write(splat::f4(splat::lerp(b.xyz, ol.xyz, cov), b.w * (1.0f - cov)), gid);
-        surf.write(splat::f4(sf.x, sf.y, sf.z + ol.w, sf.w), gid);
+        float cov = carnet::oilCoverage(ol.w);
+        base.write(carnet::f4(carnet::lerp(b.xyz, ol.xyz, cov), b.w * (1.0f - cov)), gid);
+        surf.write(carnet::f4(sf.x, sf.y, sf.z + ol.w, sf.w), gid);
         oil.write(zero, gid);
     }
     if (wet.x + wet.y + wet.z > 0.0f) {
         float4 st = stain.read(gid);
-        stain.write(splat::roundHalf(splat::f4(st.xyz + wet.xyz, st.w)), gid);
+        stain.write(carnet::roundHalf(carnet::f4(st.xyz + wet.xyz, st.w)), gid);
     }
     // Everything is dry now: no edge can be lifted again.
     float4 ld = lead.read(gid);
-    if (ld.w != 0.0f) lead.write(splat::f4(ld.xyz, 0.0f), gid);
+    if (ld.w != 0.0f) lead.write(carnet::f4(ld.xyz, 0.0f), gid);
     inkA.write(zero, gid);
     inkB.write(zero, gid);
 }
@@ -974,7 +974,7 @@ kernel void k_dryAll(constant SplatUniforms& U                   [[buffer(BUF_UN
 // the layer as it was; pixels the move uncovers take U.tool.color, the
 // layer's cleared value (see k_canvasClear). Over a tile list.
 // ---------------------------------------------------------------------------
-kernel void k_shiftLayer(constant SplatUniforms& U                [[buffer(BUF_UNIFORMS)]],
+kernel void k_shiftLayer(constant CarnetUniforms& U                [[buffer(BUF_UNIFORMS)]],
                          device const uint* tiles                  [[buffer(BUF_TILES)]],
                          texture2d<float, access::read> src        [[texture(TEX_SHIFT_SRC)]],
                          texture2d<float, access::write> dst       [[texture(TEX_SHIFT_DST)]],
@@ -984,19 +984,19 @@ kernel void k_shiftLayer(constant SplatUniforms& U                [[buffer(BUF_U
     int2 p = tilePixel(tiles[tg.x], tid);
     if (!insideCanvas(p, U)) return;
     int2 q = p - U.rectOrigin;
-    float4 v = insideCanvas(q, U) ? src.read(splat::toU2(q)) : U.tool.color;
-    dst.write(v, splat::toU2(p));
+    float4 v = insideCanvas(q, U) ? src.read(carnet::toU2(q)) : U.tool.color;
+    dst.write(v, carnet::toU2(p));
 }
 
 // ---------------------------------------------------------------------------
-// Pieces (the scissors, pasted images). See splat::Piece.
+// Pieces (the scissors, pasted images). See carnet::Piece.
 // ---------------------------------------------------------------------------
 
 // The scissors: the marks inside the drawn outline leave the canvas for
 // the piece; the canvas keeps what lies outside it. Counts the lifted
 // pixels that hold marks. Dispatched over the piece's pixels.
-kernel void k_liftPiece(constant SplatUniforms& U                   [[buffer(BUF_UNIFORMS)]],
-                        constant SplatPieceUniforms& P              [[buffer(BUF_PIECE)]],
+kernel void k_liftPiece(constant CarnetUniforms& U                   [[buffer(BUF_UNIFORMS)]],
+                        constant CarnetPieceUniforms& P              [[buffer(BUF_PIECE)]],
                         device atomic_uint* count                   [[buffer(BUF_COUNT)]],
                         texture2d<float, access::read> mask          [[texture(TEX_PIECE_MASK)]],
                         texture2d<float, access::read_write> base    [[texture(TEX_BASE)]],
@@ -1013,7 +1013,7 @@ kernel void k_liftPiece(constant SplatUniforms& U                   [[buffer(BUF
                         uint2 gid [[thread_position_in_grid]])
 {
     if (float(gid.x) >= P.size.x || float(gid.y) >= P.size.y) return;
-    int2 p = P.origin + splat::toI2(gid);
+    int2 p = P.origin + carnet::toI2(gid);
     float m = insideCanvas(p, U) ? saturate(mask.read(gid).x) : 0.0f;
     float4 zero = float4(0.0f);
     if (m <= 0.0f) {
@@ -1024,41 +1024,41 @@ kernel void k_liftPiece(constant SplatUniforms& U                   [[buffer(BUF
         pOil.write(zero, gid);
         return;
     }
-    uint2 c = splat::toU2(p);
+    uint2 c = carnet::toU2(p);
     float4 b = base.read(c), sf = surf.read(c), st = stain.read(c), ld = lead.read(c), ol = oil.read(c);
     float sol = soluble.read(c).x;
-    splat::Piece piece = splat::pieceLift(b, sf, st, ld, sol, ol, m);
+    carnet::Piece piece = carnet::pieceLift(b, sf, st, ld, sol, ol, m);
     pBase.write(piece.base, gid);
     pSurf.write(piece.surf, gid);
     pStain.write(piece.stain, gid);
     pLead.write(piece.lead, gid);
     pOil.write(piece.oil, gid);
-    if (m > 0.5f && splat::pieceHides(piece) > 0.02f) atomic_fetch_add_explicit(count, 1u, memory_order_relaxed);
+    if (m > 0.5f && carnet::pieceHides(piece) > 0.02f) atomic_fetch_add_explicit(count, 1u, memory_order_relaxed);
     // What stays behind: the share outside the outline.
     float k = 1.0f - m;
-    base.write(splat::f4(splat::lerp(b.xyz, float3(1.0f), m), b.w + (1.0f - b.w) * m), c);
+    base.write(carnet::f4(carnet::lerp(b.xyz, float3(1.0f), m), b.w + (1.0f - b.w) * m), c);
     surf.write(sf * k, c);
     stain.write(st * k, c);
     lead.write(ld * k, c);
-    soluble.write(splat::f4(sol * k, 0.0f, 0.0f, 0.0f), c);
-    if (ol.w > 0.0f) oil.write(splat::f4(ol.xyz, ol.w * k), c);
+    soluble.write(carnet::f4(sol * k, 0.0f, 0.0f, 0.0f), c);
+    if (ol.w > 0.0f) oil.write(carnet::f4(ol.xyz, ol.w * k), c);
 }
 
 // A pasted image becomes a piece's base. Over the image's pixels.
-kernel void k_pieceFromImage(constant SplatPieceUniforms& P        [[buffer(BUF_PIECE)]],
+kernel void k_pieceFromImage(constant CarnetPieceUniforms& P        [[buffer(BUF_PIECE)]],
                              texture2d<float, access::read> image   [[texture(TEX_PIECE_IMAGE)]],
                              texture2d<float, access::write> pBase  [[texture(TEX_PIECE_BASE)]],
                              uint2 gid [[thread_position_in_grid]])
 {
     if (float(gid.x) >= P.size.x || float(gid.y) >= P.size.y) return;
-    pBase.write(splat::pieceImageBase(image.read(gid)), gid);
+    pBase.write(carnet::pieceImageBase(image.read(gid)), gid);
 }
 
 // Cut marks as a picture (for a guide, see Renderer.makeGuide): each
 // piece pixel as it looks over white, less what tearing took, as sRGB
 // with premultiplied alpha (what k_pieceFromImage reads back). Over the
 // piece's pixels.
-kernel void k_pieceRaster(constant SplatPieceUniforms& P            [[buffer(BUF_PIECE)]],
+kernel void k_pieceRaster(constant CarnetPieceUniforms& P            [[buffer(BUF_PIECE)]],
                           texture2d<float, access::read> pBase       [[texture(TEX_PIECE_BASE)]],
                           texture2d<float, access::read> pSurf       [[texture(TEX_PIECE_SURF)]],
                           texture2d<float, access::read> pStain      [[texture(TEX_PIECE_STAIN)]],
@@ -1071,48 +1071,48 @@ kernel void k_pieceRaster(constant SplatPieceUniforms& P            [[buffer(BUF
     if (float(gid.x) >= P.size.x || float(gid.y) >= P.size.y) return;
     // The tear may be the 1 x 1 untorn texture: sampled, not read.
     constexpr sampler e(filter::linear, address::clamp_to_edge);
-    float left = pTear.sample(e, (splat::toF2(gid) + 0.5f) / P.size).x;
-    splat::Piece piece;
+    float left = pTear.sample(e, (carnet::toF2(gid) + 0.5f) / P.size).x;
+    carnet::Piece piece;
     piece.base = pBase.read(gid) * left;
     piece.surf = pSurf.read(gid) * left;
     piece.stain = pStain.read(gid) * left;
     piece.lead = pLead.read(gid) * left;
     piece.oil = pOil.read(gid) * left;
-    piece = splat::pieceAdjusted(piece, P.hue, P.tint);
-    float4 look = splat::pieceLook(piece);
+    piece = carnet::pieceAdjusted(piece, P.hue, P.tint);
+    float4 look = carnet::pieceLook(piece);
     float a = saturate(1.0f - look.w);
-    float3 rgb = a > 1e-4f ? splat::linearToSrgb(saturate(max(look.xyz, float3(0.0f)) / a)) * a : float3(0.0f);
-    image.write(splat::f4(rgb, a), gid);
+    float3 rgb = a > 1e-4f ? carnet::linearToSrgb(saturate(max(look.xyz, float3(0.0f)) / a)) * a : float3(0.0f);
+    image.write(carnet::f4(rgb, a), gid);
 }
 
 // The tear tool: one stretch of a pull taken out of a floating piece's
 // tear, keeping the least of what was left and what it leaves. Over the
 // piece pixels in its reach (T.rect).
-kernel void k_tear(constant SplatTearUniforms& T                    [[buffer(BUF_TEAR)]],
+kernel void k_tear(constant CarnetTearUniforms& T                    [[buffer(BUF_TEAR)]],
                    texture2d<float, access::read_write> tear        [[texture(TEX_PIECE_TEAR)]],
                    uint2 gid [[thread_position_in_grid]])
 {
     int x = T.rect.x + int(gid.x);
     int y = T.rect.y + int(gid.y);
     if (x >= T.rect.z || y >= T.rect.w) return;
-    uint2 c = splat::toU2(splat::i2(x, y));
+    uint2 c = carnet::toU2(carnet::i2(x, y));
     float was = tear.read(c).x;
     if (was <= 0.0f) return;
     // The tear scale: the whole edge drawn at a larger or smaller size,
     // along the same path at the same width.
     float k = 1.0f / max(T.scale, 0.05f);
-    float2 q = (splat::f2(float(x), float(y)) + 0.5f + T.origin) / T.unit;
-    float left = splat::tearLeft(q * k, T.a.xyz * k, T.b.xyz * k);
+    float2 q = (carnet::f2(float(x), float(y)) + 0.5f + T.origin) / T.unit;
+    float left = carnet::tearLeft(q * k, T.a.xyz * k, T.b.xyz * k);
     if (left < was) tear.write(float4(left), c);
 }
 
 // The piece at canvas pixel p: n x n bilinear taps over the pixel when
 // the piece is shrunk (so it does not alias). Zero past its edges.
-// `shift`: one of its copies (see splat::pieceCopyShift, piece pixels),
-// turned and sized by `jit` (splat::pieceCopyJitter) about `pivot`, and
+// `shift`: one of its copies (see carnet::pieceCopyShift, piece pixels),
+// turned and sized by `jit` (carnet::pieceCopyJitter) about `pivot`, and
 // tinted by `tint` (P.tint, or the copy's own).
-static inline splat::Piece samplePiece(float2 cp, float2 shift, float3 jit, float2 pivot, float4 tint,
-                                       constant SplatPieceUniforms& P,
+static inline carnet::Piece samplePiece(float2 cp, float2 shift, float3 jit, float2 pivot, float4 tint,
+                                       constant CarnetPieceUniforms& P,
                                        texture2d<float, access::sample> pBase,
                                        texture2d<float, access::sample> pSurf,
                                        texture2d<float, access::sample> pStain,
@@ -1125,15 +1125,15 @@ static inline splat::Piece samplePiece(float2 cp, float2 shift, float3 jit, floa
     // its edge pixels stand for past the edge (where the piece is zero).
     constexpr sampler e(filter::linear, address::clamp_to_edge);
     int n = clamp(P.taps, 1, 4);
-    splat::Piece acc;
+    carnet::Piece acc;
     acc.base = float4(0.0f); acc.surf = float4(0.0f); acc.stain = float4(0.0f); acc.lead = float4(0.0f);
     acc.oil = float4(0.0f);
     for (int j = 0; j < n; ++j) {
         for (int i = 0; i < n; ++i) {
-            float2 o = (splat::f2(float(i), float(j)) + 0.5f) / float(n) - 0.5f;
+            float2 o = (carnet::f2(float(i), float(j)) + 0.5f) / float(n) - 0.5f;
             float2 d = cp + o - P.center;
-            float2 q = splat::f2(dot(P.axisX, d), dot(P.axisY, d)) + P.size * 0.5f - shift;
-            q = splat::pieceCopyLocal(q, pivot, jit);
+            float2 q = carnet::f2(dot(P.axisX, d), dot(P.axisY, d)) + P.size * 0.5f - shift;
+            q = carnet::pieceCopyLocal(q, pivot, jit);
             float2 uv = q / P.size;
             float left = pTear.sample(e, uv).x;
             acc.base += pBase.sample(s, uv) * left;
@@ -1147,14 +1147,14 @@ static inline splat::Piece samplePiece(float2 cp, float2 shift, float3 jit, floa
     }
     float k = 1.0f / float(n * n);
     acc.base *= k; acc.surf *= k; acc.stain *= k; acc.lead *= k; acc.oil *= k;
-    return splat::pieceAdjusted(acc, P.hue, tint);
+    return carnet::pieceAdjusted(acc, P.hue, tint);
 }
 
 // Places the piece where it has been moved, turned and scaled to. Over
 // the tiles it covers.
-kernel void k_placePiece(constant SplatUniforms& U                   [[buffer(BUF_UNIFORMS)]],
-                         constant SplatPieceUniforms& P              [[buffer(BUF_PIECE)]],
-                         constant SplatPieceWarp& W                  [[buffer(BUF_PIECE_WARP)]],
+kernel void k_placePiece(constant CarnetUniforms& U                   [[buffer(BUF_UNIFORMS)]],
+                         constant CarnetPieceUniforms& P              [[buffer(BUF_PIECE)]],
+                         constant CarnetPieceWarp& W                  [[buffer(BUF_PIECE_WARP)]],
                          device const uint* tiles                    [[buffer(BUF_TILES)]],
                          texture2d<float, access::sample> pBase      [[texture(TEX_PIECE_BASE)]],
                          texture2d<float, access::sample> pSurf      [[texture(TEX_PIECE_SURF)]],
@@ -1173,28 +1173,28 @@ kernel void k_placePiece(constant SplatUniforms& U                   [[buffer(BU
 {
     int2 p = tilePixel(tiles[tg.x], tid);
     if (!insideCanvas(p, U)) return;
-    float2 cp = splat::toF2(p) + 0.5f;
+    float2 cp = carnet::toF2(p) + 0.5f;
     float2 d = cp - P.center;
-    float2 q = splat::f2(dot(P.axisX, d), dot(P.axisY, d)) + P.size * 0.5f;
+    float2 q = carnet::f2(dot(P.axisX, d), dot(P.axisY, d)) + P.size * 0.5f;
     // The taps reach half a canvas pixel each way, and bilinear one more.
     float margin = 0.5f * length(P.axisX) + 1.5f;
-    splat::PieceCopies copies = splat::pieceCopiesAt(q, P.size, P.stepX, P.stepY, P.grid,
+    carnet::PieceCopies copies = carnet::pieceCopiesAt(q, P.size, P.stepX, P.stepY, P.grid,
                                                      margin + P.warp + P.jitterReach);
-    uint2 c = splat::toU2(p);
-    splat::PieceCanvas o;
+    uint2 c = carnet::toU2(p);
+    carnet::PieceCanvas o;
     bool read = false;
     for (int ky = copies.lo.y; ky <= copies.hi.y; ++ky) {
         for (int kx = copies.lo.x; kx <= copies.hi.x; ++kx) {
-            float2 off = P.warp > 0.0f ? W.offset[splat::pieceCopyIndex(kx, ky, P.grid)] : float2(0.0f);
-            float2 shift = splat::pieceCopyShift(kx, ky, P.stepX, P.stepY, off);
-            float3 jit = splat::pieceCopyJitter(kx, ky, P.jitter, W.scale);
-            float2 qk = splat::pieceCopyLocal(q - shift, W.pivot, jit);
+            float2 off = P.warp > 0.0f ? W.offset[carnet::pieceCopyIndex(kx, ky, P.grid)] : float2(0.0f);
+            float2 shift = carnet::pieceCopyShift(kx, ky, P.stepX, P.stepY, off);
+            float3 jit = carnet::pieceCopyJitter(kx, ky, P.jitter, W.scale);
+            float2 qk = carnet::pieceCopyLocal(q - shift, W.pivot, jit);
             float reach = margin / jit.z;
             if (qk.x < -reach || qk.y < -reach || qk.x > P.size.x + reach || qk.y > P.size.y + reach) continue;
-            int t = splat::pieceCopyTint(kx, ky, P.jitter, min(W.tintCount, SPLAT_PIECE_TINTS_MAX));
+            int t = carnet::pieceCopyTint(kx, ky, P.jitter, min(W.tintCount, CARNET_PIECE_TINTS_MAX));
             float4 tint = t >= 0 ? W.tints[t] : P.tint;
-            splat::Piece piece = samplePiece(cp, shift, jit, W.pivot, tint, P, pBase, pSurf, pStain, pLead, pOil, pTear);
-            if (splat::pieceIsEmpty(piece)) continue;
+            carnet::Piece piece = samplePiece(cp, shift, jit, W.pivot, tint, P, pBase, pSurf, pStain, pLead, pOil, pTear);
+            if (carnet::pieceIsEmpty(piece)) continue;
             if (!read) {
                 o.base = base.read(c);
                 o.surf = surf.read(c);
@@ -1204,7 +1204,7 @@ kernel void k_placePiece(constant SplatUniforms& U                   [[buffer(BU
                 o.oil = oil.read(c);
                 read = true;
             }
-            o = splat::piecePlace(o, piece);
+            o = carnet::piecePlace(o, piece);
         }
     }
     if (!read) return;
@@ -1212,16 +1212,16 @@ kernel void k_placePiece(constant SplatUniforms& U                   [[buffer(BU
     surf.write(o.surf, c);
     stain.write(o.stain, c);
     lead.write(o.lead, c);
-    soluble.write(splat::f4(o.soluble, 0.0f, 0.0f, 0.0f), c);
+    soluble.write(carnet::f4(o.soluble, 0.0f, 0.0f, 0.0f), c);
     oil.write(o.oil, c);
 }
 
 // ---------------------------------------------------------------------------
 // The stamp: one press of a rubber stamp, its ink laid into the stain as a
-// dye (see splat::stampPrint). Over the tiles it covers.
+// dye (see carnet::stampPrint). Over the tiles it covers.
 // ---------------------------------------------------------------------------
-kernel void k_stamp(constant SplatUniforms& U                  [[buffer(BUF_UNIFORMS)]],
-                    constant SplatStampUniforms& S              [[buffer(BUF_STAMP)]],
+kernel void k_stamp(constant CarnetUniforms& U                  [[buffer(BUF_UNIFORMS)]],
+                    constant CarnetStampUniforms& S              [[buffer(BUF_STAMP)]],
                     device const uint* tiles                    [[buffer(BUF_TILES)]],
                     texture2d<float, access::sample> face       [[texture(TEX_STAMP_FACE)]],
                     texture2d<float, access::read> paper        [[texture(TEX_PAPER)]],
@@ -1236,34 +1236,34 @@ kernel void k_stamp(constant SplatUniforms& U                  [[buffer(BUF_UNIF
     p.y += int(tg.y * group.y);
     if (!insideCanvas(p, U)) return;
     constexpr sampler s(filter::linear, address::clamp_to_zero);
-    float2 cp = splat::toF2(p) + 0.5f;
+    float2 cp = carnet::toF2(p) + 0.5f;
     float2 d = cp - S.center;
-    float2 q = splat::f2(dot(S.axisX, d), dot(S.axisY, d)) + S.size * 0.5f;
+    float2 q = carnet::f2(dot(S.axisX, d), dot(S.axisY, d)) + S.size * 0.5f;
     // The rubber's reach: a few reference pixels past its edge (spill).
     float reach = 3.0f * S.faceScale;
     if (q.x < -reach || q.y < -reach || q.x > S.size.x + reach || q.y > S.size.y + reach) return;
     float2 uv = q / S.size;
     // The face over the pixel (2 x 2 taps, so a large face shrunk onto the
     // canvas does not alias), and round it, 2.5 reference pixels out.
-    float2 px = splat::f2(length(S.axisX), length(S.axisY)) / S.size * 0.25f;
-    float f = 0.25f * (face.sample(s, uv + splat::f2(-px.x, -px.y)).x + face.sample(s, uv + splat::f2(px.x, -px.y)).x
-                     + face.sample(s, uv + splat::f2(-px.x, px.y)).x + face.sample(s, uv + splat::f2(px.x, px.y)).x);
-    float2 r = splat::f2(2.5f, 2.5f) * S.faceScale / S.size;
+    float2 px = carnet::f2(length(S.axisX), length(S.axisY)) / S.size * 0.25f;
+    float f = 0.25f * (face.sample(s, uv + carnet::f2(-px.x, -px.y)).x + face.sample(s, uv + carnet::f2(px.x, -px.y)).x
+                     + face.sample(s, uv + carnet::f2(-px.x, px.y)).x + face.sample(s, uv + carnet::f2(px.x, px.y)).x);
+    float2 r = carnet::f2(2.5f, 2.5f) * S.faceScale / S.size;
     float near = 0.0f;
     for (int k = 0; k < 8; ++k) {
         float a = float(k) * 0.785398f;
-        near += face.sample(s, uv + splat::f2(cos(a) * r.x, sin(a) * r.y)).x;
+        near += face.sample(s, uv + carnet::f2(cos(a) * r.x, sin(a) * r.y)).x;
     }
     near = 0.5f * f + 0.5f * near / 8.0f;
     if (f <= 0.0f && near <= 0.0f) return;
-    uint2 c = splat::toU2(p);
+    uint2 c = carnet::toU2(p);
     float4 pa = paper.read(c);
-    splat::StampInk ink = splat::stampPrint(f, near, uv, cp / S.refScale, pa.x, U.surface.tooth,
+    carnet::StampInk ink = carnet::stampPrint(f, near, uv, cp / S.refScale, pa.x, U.surface.tooth,
                                             S.ink, S.tilt, S.seed);
     if (ink.cover <= 0.0f) return;
     float k = ink.cover * ink.strength;
     float4 st = stain.read(c);
-    stain.write(splat::roundHalf(splat::f4(st.xyz + S.density.xyz * k, st.w + S.density.w * k)), c);
+    stain.write(carnet::roundHalf(carnet::f4(st.xyz + S.density.xyz * k, st.w + S.density.w * k)), c);
 }
 
 // ---------------------------------------------------------------------------
@@ -1271,35 +1271,35 @@ kernel void k_stamp(constant SplatUniforms& U                  [[buffer(BUF_UNIF
 // ---------------------------------------------------------------------------
 // k_composite: the marks alone, on flat white, alpha = how much they hide
 // the paper (a transparent export, or a layered scrap's open layer).
-static inline bool marksAlone(constant SplatUniforms& U)
+static inline bool marksAlone(constant CarnetUniforms& U)
 {
-    int mode = SPLAT_COMPOSITE_MODE(U.flags);
-    return mode == SPLAT_COMPOSITE_CLEAR || ((U.flags & SPLAT_COMPOSITE_LAYERS) != 0 && mode == SPLAT_COMPOSITE_VIEW);
+    int mode = CARNET_COMPOSITE_MODE(U.flags);
+    return mode == CARNET_COMPOSITE_CLEAR || ((U.flags & CARNET_COMPOSITE_LAYERS) != 0 && mode == CARNET_COMPOSITE_VIEW);
 }
 
-static inline float2 heights(float4 pa, float4 sf, float4 ol, float4 wet, constant SplatUniforms& U)
+static inline float2 heights(float4 pa, float4 sf, float4 ol, float4 wet, constant CarnetUniforms& U)
 {
     // A transparent export has no paper grain to light (nor a layer of a
     // layered scrap, which is shown as its export).
     if (marksAlone(U)) pa.x = 0.5f;
-    return splat::f2(splat::heightAt(pa, sf, ol, U.surface),
-                     splat::waterSurfaceAt(pa, sf, ol, wet, U.surface));
+    return carnet::f2(carnet::heightAt(pa, sf, ol, U.surface),
+                     carnet::waterSurfaceAt(pa, sf, ol, wet, U.surface));
 }
 
-static inline float2 gatherHeights(int2 q, constant SplatUniforms& U,
+static inline float2 gatherHeights(int2 q, constant CarnetUniforms& U,
                                    texture2d<float, access::read> paper,
                                    texture2d<float, access::read> surf,
                                    texture2d<float, access::read> oil,
                                    texture2d<float, access::read> ink)
 {
-    uint2 c = splat::toU2(clampToCanvas(q, U));
-    if (SPLAT_COMPOSITE_MODE(U.flags) == SPLAT_COMPOSITE_PAPER) {
+    uint2 c = carnet::toU2(clampToCanvas(q, U));
+    if (CARNET_COMPOSITE_MODE(U.flags) == CARNET_COMPOSITE_PAPER) {
         return heights(paper.read(c), float4(0.0f), float4(0.0f), float4(0.0f), U);
     }
     return heights(paper.read(c), surf.read(c), oil.read(c), ink.read(c), U);
 }
 
-kernel void k_composite(constant SplatUniforms& U               [[buffer(BUF_UNIFORMS)]],
+kernel void k_composite(constant CarnetUniforms& U               [[buffer(BUF_UNIFORMS)]],
                         device const uint2* tiles                 [[buffer(BUF_TILES)]],
                         device const uchar* wetFlags              [[buffer(BUF_WET_FLAGS)]],
                         texture2d<float, access::read> paper     [[texture(TEX_PAPER)]],
@@ -1319,11 +1319,11 @@ kernel void k_composite(constant SplatUniforms& U               [[buffer(BUF_UNI
     uint2 tile = tiles[tg.x];
     if (tile.y != 0 && wetFlags[tile.y - 1] == 0) return;
     int2 p = tilePixel(tile.x, tid);
-    uint2 c = splat::toU2(clampToCanvas(p, U));
+    uint2 c = carnet::toU2(clampToCanvas(p, U));
 
     // The paper alone (move preview): every layer reads as just cleared.
-    bool paperOnly = SPLAT_COMPOSITE_MODE(U.flags) == SPLAT_COMPOSITE_PAPER;
-    bool layered = (U.flags & SPLAT_COMPOSITE_LAYERS) != 0;
+    bool paperOnly = CARNET_COMPOSITE_MODE(U.flags) == CARNET_COMPOSITE_PAPER;
+    bool layered = (U.flags & CARNET_COMPOSITE_LAYERS) != 0;
     float4 pa = paper.read(c);
     float4 sf = paperOnly ? float4(0.0f) : surf.read(c);
     float4 ol = paperOnly ? float4(0.0f) : oil.read(c);
@@ -1331,21 +1331,21 @@ kernel void k_composite(constant SplatUniforms& U               [[buffer(BUF_UNI
 
     // Read each interior surface/water height once for the four lighting
     // stencils that need it. Only the boundary lanes fetch a halo texel.
-    constexpr uint side = SPLAT_TILE_SIZE + 2;
+    constexpr uint side = CARNET_TILE_SIZE + 2;
     threadgroup float2 height[side * side];
     uint i = (tid.y + 1) * side + tid.x + 1;
     height[i] = heights(pa, sf, ol, wet, U);
-    if (tid.x == 0) height[i - 1] = gatherHeights(p + splat::i2(-1, 0), U, paper, surf, oil, ink);
-    if (tid.x == SPLAT_TILE_SIZE - 1) height[i + 1] = gatherHeights(p + splat::i2(1, 0), U, paper, surf, oil, ink);
-    if (tid.y == 0) height[i - side] = gatherHeights(p + splat::i2(0, -1), U, paper, surf, oil, ink);
-    if (tid.y == SPLAT_TILE_SIZE - 1) height[i + side] = gatherHeights(p + splat::i2(0, 1), U, paper, surf, oil, ink);
+    if (tid.x == 0) height[i - 1] = gatherHeights(p + carnet::i2(-1, 0), U, paper, surf, oil, ink);
+    if (tid.x == CARNET_TILE_SIZE - 1) height[i + 1] = gatherHeights(p + carnet::i2(1, 0), U, paper, surf, oil, ink);
+    if (tid.y == 0) height[i - side] = gatherHeights(p + carnet::i2(0, -1), U, paper, surf, oil, ink);
+    if (tid.y == CARNET_TILE_SIZE - 1) height[i + side] = gatherHeights(p + carnet::i2(0, 1), U, paper, surf, oil, ink);
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (!insideCanvas(p, U)) return;
 
     bool clear = marksAlone(U);
-    splat::CompositeIn ci;
+    carnet::CompositeIn ci;
     ci.base = paperOnly ? float4(1.0f) : base.read(c);
-    ci.paper = clear ? float3(1.0f) : splat::paperAlbedo(U.surfaceKind, pa.z, pa.w);
+    ci.paper = clear ? float3(1.0f) : carnet::paperAlbedo(U.surfaceKind, pa.z, pa.w);
     ci.lead = paperOnly ? float3(0.0f) : lead.read(c).xyz;
     ci.oilC = ol.xyz;
     ci.oilV = ol.w;
@@ -1365,16 +1365,16 @@ kernel void k_composite(constant SplatUniforms& U               [[buffer(BUF_UNI
     ci.hu = height[i - side].x;  ci.wu = height[i - side].y;
     ci.hd = height[i + side].x;  ci.wd = height[i + side].y;
 
-    float4 lit = splat::composite(ci, U.surface, U.light.xyz);
-    float3 srgb = splat::linearToSrgb(lit.xyz);
-    uint h = splat::hash2i(p.x, p.y, 7u);
-    float noise = (splat::h01(h) + splat::h01(splat::hashU(h)) - 1.0f) / 255.0f;
+    float4 lit = carnet::composite(ci, U.surface, U.light.xyz);
+    float3 srgb = carnet::linearToSrgb(lit.xyz);
+    uint h = carnet::hash2i(p.x, p.y, 7u);
+    float noise = (carnet::h01(h) + carnet::h01(carnet::hashU(h)) - 1.0f) / 255.0f;
     if (layered) {
         // A layered scrap: the paper's colour (no grain: the layers are
         // pictures, not paint on it), the layers under the open one, the
         // open one as its transparent export lays it, the layers over it.
         // All premultiplied, in sRGB, as a PSD's layers combine.
-        float3 col = splat::linearToSrgb(splat::paperAlbedo(U.surfaceKind, pa.z, pa.w));
+        float3 col = carnet::linearToSrgb(carnet::paperAlbedo(U.surfaceKind, pa.z, pa.w));
         float4 under = layersUnder.read(c);
         col = col * (1.0f - under.w) + under.xyz;
         if (!paperOnly) {
@@ -1385,14 +1385,14 @@ kernel void k_composite(constant SplatUniforms& U               [[buffer(BUF_UNI
             float4 over = layersOver.read(c);
             col = over.xyz + (1.0f - over.w) * col;
         }
-        display.write(splat::f4(clamp(col + float3(noise), float3(0.0f), float3(1.0f)), 1.0f), c);
+        display.write(carnet::f4(clamp(col + float3(noise), float3(0.0f), float3(1.0f)), 1.0f), c);
         return;
     }
     // Triangular dither so smooth washes do not band in 8 bits (not for a
     // transparent export, where untouched paper must stay exactly white).
     float dither = clear ? 0.0f : noise;
     // Alpha: opaque on screen; for an export, how much the paper is hidden.
-    display.write(splat::f4(clamp(srgb + float3(dither), float3(0.0f), float3(1.0f)), clear ? lit.w : 1.0f), c);
+    display.write(carnet::f4(clamp(srgb + float3(dither), float3(0.0f), float3(1.0f)), clear ? lit.w : 1.0f), c);
 }
 
 // ---------------------------------------------------------------------------
@@ -1405,9 +1405,9 @@ struct DisplayVertexOut {
 vertex DisplayVertexOut v_display(uint vid [[vertex_id]])
 {
     // One triangle that covers the whole viewport.
-    float2 p = splat::f2(float((vid << 1) & 2u), float(vid & 2u));
+    float2 p = carnet::f2(float((vid << 1) & 2u), float(vid & 2u));
     DisplayVertexOut o;
-    o.position = splat::f4(p.x * 2.0f - 1.0f, 1.0f - p.y * 2.0f, 0.0f, 1.0f);
+    o.position = carnet::f4(p.x * 2.0f - 1.0f, 1.0f - p.y * 2.0f, 0.0f, 1.0f);
     return o;
 }
 
@@ -1420,7 +1420,7 @@ static inline float4 displayTap(texture2d<float, access::sample> image, float2 c
     float4 acc = float4(0.0f);
     for (int j = 0; j < n; ++j) {
         for (int i = 0; i < n; ++i) {
-            float2 o = (splat::f2(float(i), float(j)) + 0.5f) / float(n) - 0.5f;
+            float2 o = (carnet::f2(float(i), float(j)) + 0.5f) / float(n) - 0.5f;
             acc += image.sample(s, (cp + o * footprint) / size);
         }
     }
@@ -1428,8 +1428,8 @@ static inline float4 displayTap(texture2d<float, access::sample> image, float2 c
 }
 
 fragment float4 f_display(DisplayVertexOut in                     [[stage_in]],
-                          constant SplatDisplayUniforms& D        [[buffer(0)]],
-                          constant SplatPieceWarp& W              [[buffer(1)]],
+                          constant CarnetDisplayUniforms& D        [[buffer(0)]],
+                          constant CarnetPieceWarp& W              [[buffer(1)]],
                           texture2d<float, access::sample> image  [[texture(0)]],
                           texture2d<float, access::sample> paperOnly [[texture(1)]],
                           texture2d<float, access::sample> marks  [[texture(2)]],
@@ -1452,7 +1452,7 @@ fragment float4 f_display(DisplayVertexOut in                     [[stage_in]],
     float2 pos = in.position.xy;
     if (D.turn.x != 0.0f || D.turn.y != 0.0f) {
         float2 d = pos - D.turnPivot;
-        pos = D.turnPivot + splat::f2(D.turn.x * d.x + D.turn.y * d.y, -D.turn.y * d.x + D.turn.x * d.y);
+        pos = D.turnPivot + carnet::f2(D.turn.x * d.x + D.turn.y * d.y, -D.turn.y * d.x + D.turn.x * d.y);
     }
     float2 cp = (pos - D.offset) / D.scale;
     if (cp.x < 0.0f || cp.y < 0.0f || cp.x >= D.canvasSize.x || cp.y >= D.canvasSize.y) {
@@ -1467,8 +1467,8 @@ fragment float4 f_display(DisplayVertexOut in                     [[stage_in]],
         constexpr sampler s(filter::linear, address::clamp_to_edge);
         float4 m = image.sample(s, cp / D.canvasSize);
         float4 t = under.sample(s, cp / D.canvasSize);
-        float3 rgb = splat::lerp(t.xyz * m.xyz, m.xyz, saturate(m.w));
-        return splat::f4(rgb * t.w, t.w);
+        float3 rgb = carnet::lerp(t.xyz * m.xyz, m.xyz, saturate(m.w));
+        return carnet::f4(rgb * t.w, t.w);
     }
     // A canvas larger than the view is shown smaller than its pixels:
     // average an n x n grid of bilinear taps over the screen pixel's
@@ -1491,14 +1491,14 @@ fragment float4 f_display(DisplayVertexOut in                     [[stage_in]],
                 // lays it (over the paper and the layers under it, which
                 // stay put), the layers over it stay on top below.
                 float a = max(saturate(m.w), 1.0f - min(m.x, min(m.y, m.z)));
-                c = splat::f4(max(m.xyz - float3(1.0f - a), float3(0.0f)) + (1.0f - a) * c.xyz, 1.0f);
+                c = carnet::f4(max(m.xyz - float3(1.0f - a), float3(0.0f)) + (1.0f - a) * c.xyz, 1.0f);
             } else {
-                c = splat::f4(splat::lerp(c.xyz * m.xyz, m.xyz, saturate(m.w)), 1.0f);
+                c = carnet::f4(carnet::lerp(c.xyz * m.xyz, m.xyz, saturate(m.w)), 1.0f);
             }
         }
         if (D.layers > 0.5f) {
             float4 o = displayTap(over, cp, D.canvasSize, footprint, n);
-            c = splat::f4(o.xyz + (1.0f - o.w) * c.xyz, 1.0f);
+            c = carnet::f4(o.xyz + (1.0f - o.w) * c.xyz, 1.0f);
         }
     }
     if (D.guide > 0.5f) {
@@ -1509,7 +1509,7 @@ fragment float4 f_display(DisplayVertexOut in                     [[stage_in]],
         constexpr sampler s(filter::linear, address::clamp_to_zero);
         constexpr sampler e(filter::linear, address::clamp_to_edge);
         float2 d = cp - D.guideCenter;
-        float2 q = splat::f2(dot(D.guideAxisX, d), dot(D.guideAxisY, d)) + D.guideSize * 0.5f;
+        float2 q = carnet::f2(dot(D.guideAxisX, d), dot(D.guideAxisY, d)) + D.guideSize * 0.5f;
         if (q.x > -2.0f && q.y > -2.0f && q.x < D.guideSize.x + 2.0f && q.y < D.guideSize.y + 2.0f) {
             float2 uv = q / D.guideSize;
             float4 b = gBase.sample(s, uv) * gTear.sample(e, uv).x;
@@ -1517,11 +1517,11 @@ fragment float4 f_display(DisplayVertexOut in                     [[stage_in]],
             if (a > 0.0f) {
                 float3 col = max(b.xyz, float3(0.0f)) / max(b.w, 1e-4f);
                 if (D.guideTint.w > 0.5f) {
-                    float L = saturate(dot(col, splat::f3(0.2126f, 0.7152f, 0.0722f)));
-                    col = splat::lerp(D.guideTint.xyz, splat::f3(1.0f, 1.0f, 1.0f), L);
+                    float L = saturate(dot(col, carnet::f3(0.2126f, 0.7152f, 0.0722f)));
+                    col = carnet::lerp(D.guideTint.xyz, carnet::f3(1.0f, 1.0f, 1.0f), L);
                 }
-                float3 under = splat::srgbToLinear(c.xyz);
-                c = splat::f4(splat::linearToSrgb(splat::lerp(under, col, a)), c.w);
+                float3 under = carnet::srgbToLinear(c.xyz);
+                c = carnet::f4(carnet::linearToSrgb(carnet::lerp(under, col, a)), c.w);
             }
         }
     }
@@ -1530,33 +1530,33 @@ fragment float4 f_display(DisplayVertexOut in                     [[stage_in]],
         // will be where it lands on other marks, over what is shown here.
         constexpr sampler s(filter::linear, address::clamp_to_zero);
         float2 d = cp - D.pieceCenter;
-        float2 q0 = splat::f2(dot(D.pieceAxisX, d), dot(D.pieceAxisY, d)) + D.pieceSize * 0.5f;
+        float2 q0 = carnet::f2(dot(D.pieceAxisX, d), dot(D.pieceAxisY, d)) + D.pieceSize * 0.5f;
         // Each copy that may be here, in the order they are placed.
-        splat::PieceCopies copies = splat::pieceCopiesAt(q0, D.pieceSize, D.pieceStepX, D.pieceStepY, D.pieceGrid,
+        carnet::PieceCopies copies = carnet::pieceCopiesAt(q0, D.pieceSize, D.pieceStepX, D.pieceStepY, D.pieceGrid,
                                                          2.0f + D.pieceWarp + D.pieceJitterReach);
         for (int ky = copies.lo.y; ky <= copies.hi.y; ++ky)
         for (int kx = copies.lo.x; kx <= copies.hi.x; ++kx) {
-            float2 off = D.pieceWarp > 0.0f ? W.offset[splat::pieceCopyIndex(kx, ky, D.pieceGrid)] : float2(0.0f);
-            float2 q = q0 - splat::pieceCopyShift(kx, ky, D.pieceStepX, D.pieceStepY, off);
-            q = splat::pieceCopyLocal(q, W.pivot, splat::pieceCopyJitter(kx, ky, D.pieceJitter, W.scale));
+            float2 off = D.pieceWarp > 0.0f ? W.offset[carnet::pieceCopyIndex(kx, ky, D.pieceGrid)] : float2(0.0f);
+            float2 q = q0 - carnet::pieceCopyShift(kx, ky, D.pieceStepX, D.pieceStepY, off);
+            q = carnet::pieceCopyLocal(q, W.pivot, carnet::pieceCopyJitter(kx, ky, D.pieceJitter, W.scale));
             if (q.x > -2.0f && q.y > -2.0f && q.x < D.pieceSize.x + 2.0f && q.y < D.pieceSize.y + 2.0f) {
                 float2 uv = q / D.pieceSize;
                 // What tearing has left of it (see samplePiece).
                 constexpr sampler e(filter::linear, address::clamp_to_edge);
                 float left = pTear.sample(e, uv).x;
-                splat::Piece piece;
+                carnet::Piece piece;
                 piece.base = pBase.sample(s, uv) * left;
                 piece.surf = pSurf.sample(s, uv) * left;
                 piece.stain = pStain.sample(s, uv) * left;
                 piece.lead = pLead.sample(s, uv) * left;
                 piece.oil = pOil.sample(s, uv) * left;
-                int t = splat::pieceCopyTint(kx, ky, D.pieceJitter, min(W.tintCount, SPLAT_PIECE_TINTS_MAX));
-                piece = splat::pieceAdjusted(piece, D.pieceHue, t >= 0 ? W.tints[t] : D.pieceTint);
-                if (!splat::pieceIsEmpty(piece)) {
-                    float4 look = splat::pieceLook(piece);
-                    float3 under = splat::srgbToLinear(c.xyz);
+                int t = carnet::pieceCopyTint(kx, ky, D.pieceJitter, min(W.tintCount, CARNET_PIECE_TINTS_MAX));
+                piece = carnet::pieceAdjusted(piece, D.pieceHue, t >= 0 ? W.tints[t] : D.pieceTint);
+                if (!carnet::pieceIsEmpty(piece)) {
+                    float4 look = carnet::pieceLook(piece);
+                    float3 under = carnet::srgbToLinear(c.xyz);
                     float3 out = max(look.xyz + under * look.w, float3(0.0f));
-                    c = splat::f4(splat::linearToSrgb(out), c.w);
+                    c = carnet::f4(carnet::linearToSrgb(out), c.w);
                 }
             }
         }
@@ -1567,7 +1567,7 @@ fragment float4 f_display(DisplayVertexOut in                     [[stage_in]],
         // Shown only, never drawn into the canvas or an export.
         float dx = abs(pos.x - (D.offset.x + 0.5f * D.canvasSize.x * D.scale));
         float a = 0.5f * saturate(1.75f - dx);
-        c = splat::f4(mix(c.xyz, float3(0.45f), a), c.w);
+        c = carnet::f4(mix(c.xyz, float3(0.45f), a), c.w);
     }
     // The canvas's edge: where it lies on screen, cut to D.frame when one
     // is given (the renderer gives the page's own place, so nothing is cut

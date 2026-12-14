@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-using namespace splat;
+using namespace carnet;
 
 static bool readPGM(const std::string& path, Tex4& t)
 {
@@ -48,7 +48,7 @@ int main(int argc, char** argv)
         Tex4 face;
         if (!readPGM(dir + "/" + faces[row], face)) { std::fprintf(stderr, "no %s\n", faces[row]); return 1; }
         for (int col = 0; col < 3; ++col) {
-            SplatStampUniforms S{};
+            CarnetStampUniforms S{};
             float side = 400 * scale;                  // canvas pixels across
             float k = side / float(face.w);           // canvas pixels per face pixel
             float turn = (col - 1) * 0.05f + row * 0.02f;
