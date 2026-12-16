@@ -125,6 +125,8 @@ int main(int argc, char** argv)
         e.U.tool.radius = radius * scale;
         e.U.tool.load = load;
         e.U.tool.water = water;
+        // A marker's water field carries its chisel toggle (strokegen).
+        e.U.tool.chisel = tool == CARNET_TOOL_MARKER ? water : 0.0f;
         e.U.tool.presence = presence;
         // Not in the .dabs format: the app's default; a sponge's softness
         // travels in the presence field.
@@ -143,6 +145,8 @@ int main(int argc, char** argv)
 
         if (tool == CARNET_TOOL_PENCIL) {
             e.pencil(dabs);
+        } else if (tool == CARNET_TOOL_MARKER) {
+            e.marker(dabs);
         } else if (tool == CARNET_TOOL_INK) {
             // As Renderer: the brush lays its own ink, and once it reaches
             // ink or paint that was there when the stroke began, or

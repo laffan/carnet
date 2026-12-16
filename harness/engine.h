@@ -61,6 +61,7 @@ struct Engine {
     void canvasClear();
     void setSurface(int surfaceKind);
     void pencil(const std::vector<CarnetDab>& dabs);
+    void marker(const std::vector<CarnetDab>& dabs);   // k_marker
     void inkDeposit(const std::vector<CarnetDab>& dabs, double now = 0);
     // Tiles where the current ink stroke may stir the puddle (wet when it
     // began, as Renderer's inkStrokeOrigin); empty: nowhere, as a stroke

@@ -145,6 +145,31 @@ Rect Engine::dabRect(const std::vector<CarnetDab>& dabs, float reach) const
     return r;
 }
 
+// k_marker: the nib's cover over the dabs, laid into the stain as dry ink.
+void Engine::marker(const std::vector<CarnetDab>& dabs)
+{
+    if (dabs.empty()) return;
+    float maxDs = 0.0f, maxHeld = 0.0f;
+    for (const CarnetDab& d : dabs) { maxDs = std::max(maxDs, d.ds); maxHeld = std::max(maxHeld, d.pad1); }
+    // As StrokeEngine.markerReach: the swept nib, its blot and wicked edge.
+    float reach = std::max(U.tool.radius, 0.6f) * (1.25f + 0.35f * std::sqrt(std::min(maxHeld, MARKER_BLEED_TIME))) * 1.15f
+                + maxDs + 3.0f;
+    Rect r = dabRect(dabs, reach);
+    #pragma omp parallel for schedule(dynamic, 4)
+    for (int y = r.y0; y < r.y1; ++y) {
+        for (int xx = r.x0; xx < r.x1; ++xx) {
+            float2 x = f2(float(xx) + 0.5f, float(y) + 0.5f);
+            float m = 0.0f;
+            for (const CarnetDab& d : dabs) m = std::max(m, markerCover(x, d, U.tool, U.surface.resScale));
+            if (m <= 0.0f) continue;
+            float4 st = stain.read(xx, y);
+            float4 od = markerStain(U.tool.color.xyz, m);
+            if (od.x <= st.x && od.y <= st.y && od.z <= st.z && od.w <= st.w) continue;
+            stain.write(toHalf(max(st, od)), xx, y);
+        }
+    }
+}
+
 // k_pencil
 void Engine::pencil(const std::vector<CarnetDab>& dabs)
 {

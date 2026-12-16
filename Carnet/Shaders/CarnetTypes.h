@@ -26,6 +26,7 @@
 #define CARNET_TOOL_PENCIL   1
 #define CARNET_TOOL_OIL      2
 #define CARNET_TOOL_SPONGE   3   // drinks wet ink (k_inkDeposit), smears ink, paint and pencil
+#define CARNET_TOOL_MARKER   4   // a poster marker's felt nib, its ink laid dry into the stain (k_marker)
 
 #define CARNET_SURFACE_FLAT        0
 #define CARNET_SURFACE_GRAPH       1
@@ -208,7 +209,7 @@ typedef struct {
     float paintDensity;     // oil: 0 = soft paint that levels smooth .. 1 = stiff impasto
     float shape;            // sponge: outline, 0 = roughly round, 1 = roughly square, 2 = torn
     float erase;            // 1: the pencil and ink take away instead of laying down, the oil brush carries solvent
-    float padT1;
+    float chisel;           // marker: 1 = a chisel nib following the pencil's lean, 0 = square across the stroke
     float hardness;         // pencil grade, 0 = 8B .. 1 = 6H (carnet::pencilGrade); below 0 the pencil
                             // as it was before grades (strokes older versions recorded)
     float padT3;

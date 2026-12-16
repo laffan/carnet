@@ -12,6 +12,8 @@ public enum ToolKind: Int, CaseIterable {
     case oil = 2
     /// Drinks wet ink (CARNET_TOOL_SPONGE); lays nothing.
     case sponge = 3
+    /// A poster marker's felt nib, its ink laid dry (CARNET_TOOL_MARKER).
+    case marker = 4
 }
 
 /// One raw stylus sample in canvas pixel space.
@@ -51,6 +53,9 @@ public struct Dab {
     public var strokeTime: Float
     /// Canvas pixels travelled since the stroke began.
     public var travel: Float = 0
+    /// Marker: seconds the nib has stood at this spot, soaking into the
+    /// paper (CarnetDab.pad1); 0 while it moves.
+    public var bleed: Float = 0
 }
 
 public struct BrushConfig {
@@ -141,6 +146,7 @@ public final class StrokeEngine {
         case .pencil: return 0.271
         case .oil: return 0.457
         case .sponge: return 0.839
+        case .marker: return 0.193
         }
     }
 
@@ -167,7 +173,8 @@ public final class StrokeEngine {
         lastDabTime = s.timestamp
         lastDabPos = s.position
         carry = 0
-        reservoir = config.resume?.reservoir ?? (config.kind == .oil ? config.load : 1)
+        reservoir = config.resume?.reservoir ?? (config.kind == .oil ? config.load
+            : config.kind == .marker ? StrokeEngine.markerSoaked(fresh: config.load) : 1)
         smoothPressure = StrokeEngine.pressureCurve(s.force)
         restingPressure = smoothPressure
         smoothSpeed = 0
@@ -183,7 +190,9 @@ public final class StrokeEngine {
         // A pencil marks the paper at first contact. A brush waits until it
         // moves or rests: its first dab would otherwise be a round bead at
         // touchdown pressure, which reads as a dot before the stroke's
-        // pressure-shaped body. A tap still leaves a mark (see end()).
+        // pressure-shaped body. So does the marker, which has no taper: its
+        // first dab sweeps back to the touchdown point, and one held still
+        // marks within a frame (tick()). A tap still leaves a mark (end()).
         if config.kind == .pencil {
             emitDab(at: s, pressure: smoothPressure, dt: 1.0 / 240.0, ds: spacing(for: smoothPressure))
         }
@@ -209,8 +218,42 @@ public final class StrokeEngine {
     /// Distance past the dead zone over which a brush opens to full pressure.
     var touchdownTaper: Float { max(2.0, 0.35 * config.radius) }
 
-    /// Brushes taper in; a redraw resuming part-way through a stroke does not.
-    private var tapersStart: Bool { config.kind != .pencil && config.resume == nil }
+    /// Brushes taper in; a redraw resuming part-way through a stroke does
+    /// not, nor do the pencil and the marker, which lay at first contact.
+    private var tapersStart: Bool { config.kind != .pencil && config.kind != .marker && config.resume == nil }
+
+    // MARK: - Marker nib
+
+    // The marker's felt nib holds ink and passes it on: a stroke drains it
+    // with the distance it covers, and the barrel refills it with time. A
+    // fresh marker (load 1; the app's Age is 1 - load) refills quickly and
+    // holds a long line, so it stays soaked; an old one drains within a few
+    // nib widths and refills slowly, so its line streaks soon after it
+    // starts and more the quicker it goes, and comes back after a rest.
+    // CarnetDab.reservoir carries how wet the nib is (markerStarve() in
+    // CarnetCore.h).
+
+    /// How wet the nib is as a stroke starts: soaked from its time in the
+    /// air, less so for a marker nearly dried out.
+    static func markerSoaked(fresh: Float) -> Float {
+        0.55 + 0.45 * min(max(fresh, 0), 1).squareRoot()
+    }
+
+    /// Refill rate from the barrel, 1 / s.
+    static func markerFeed(fresh: Float) -> Float { exp(2.08 * min(max(fresh, 0), 1)) }
+
+    /// Line (in nib radii) that drains a soaked nib by a factor of e.
+    static func markerHold(fresh: Float) -> Float { 14 * exp(3.57 * min(max(fresh, 0), 1)) }
+
+    /// Seconds the nib can stand still before it starts to bleed a blot:
+    /// a stroke's usual pause as it lands or turns leaves none.
+    static let markerBleedGrace: Double = 0.06
+
+    /// Seconds the marker nib has stood still at the tip, past the grace.
+    private func markerHeld(at time: Double) -> Float {
+        guard config.kind == .marker else { return 0 }
+        return Float(max(time - lastMotionTime - StrokeEngine.markerBleedGrace, 0))
+    }
 
     /// Start taper at a dab position; also advances the furthest reach.
     private func startTaper(at pos: SIMD2<Float>) -> Float {
@@ -223,6 +266,14 @@ public final class StrokeEngine {
 
     public func add(_ s: StylusSample) {
         guard isActive else { return }
+        var s = s
+        // A marker held still: the hand's tremor is not motion. Within a
+        // pixel or so of where it last moved, the nib stays put, so its
+        // felt's streaks stay where they lie instead of filling in.
+        if config.kind == .marker,
+           simd_distance_f(lastMotionPos, s.position) < max(1, 0.04 * config.radius) {
+            s.position = lastMotionPos
+        }
         if let last = points.last {
             // Drop exact duplicates (UIKit can repeat a coalesced sample).
             if simd_distance_f(last.position, s.position) < 0.01 && s.timestamp - last.timestamp < 1e-4 {
@@ -256,15 +307,19 @@ public final class StrokeEngine {
         if dabCount == 0, let last = points.last {
             // A tap, or a brush lifted before it moved: one dab at the
             // settled pressure, as much as first contact used to leave.
+            // A marker's is the chisel's print, swept nowhere.
             let elapsed = max(last.timestamp - lastDabTime, 1.0 / 240.0)
             emitDab(at: last, pressure: smoothPressure, dt: Float(min(elapsed, 1.0 / 15.0)),
-                    ds: spacing(for: smoothPressure), taper: false)
+                    ds: config.kind == .marker ? 0 : spacing(for: smoothPressure), taper: false,
+                    bleed: markerHeld(at: last.timestamp))
         } else if config.kind != .oil, let last = points.last {
             let elapsed = max(last.timestamp - lastDabTime, 0)
-            let held = (config.kind == .ink || config.kind == .sponge) && elapsed > 0 && last.timestamp - lastMotionTime >= 0.012
+            let held = (config.kind == .ink || config.kind == .sponge || config.kind == .marker)
+                && elapsed > 0 && last.timestamp - lastMotionTime >= 0.012
             if carry > 0.05 || held {
                 updateDirection(towards: last.position)
-                emitDab(at: last, pressure: smoothPressure, dt: Float(min(elapsed, 1.0 / 15.0)), ds: carry)
+                emitDab(at: last, pressure: smoothPressure, dt: Float(min(elapsed, 1.0 / 15.0)), ds: carry,
+                        bleed: held ? markerHeld(at: last.timestamp) : 0)
             }
         }
         isActive = false
@@ -276,8 +331,9 @@ public final class StrokeEngine {
     public func tick(now: Double) {
         guard isActive, let last = points.last else { return }
         if config.kind != .oil || now - last.timestamp > 0.012 { flushTail() }
-        // A sponge held still keeps drinking, as an ink brush keeps feeding.
-        guard config.kind == .ink || config.kind == .sponge else { return }
+        // A sponge held still keeps drinking, as an ink brush keeps feeding
+        // and a marker's felt keeps bleeding into the paper.
+        guard config.kind == .ink || config.kind == .sponge || config.kind == .marker else { return }
 
         if now - lastMotionTime < 0.012 {
             // Wide brushes may move less than one spacing for several frames.
@@ -300,7 +356,11 @@ public final class StrokeEngine {
         var s = last
         s.timestamp = now
         smoothSpeed *= Float(exp(-idle * 80))
-        emitDab(at: s, pressure: smoothPressure, dt: Float(min(idle, 1.0 / 15.0)), ds: carry, taper: false)
+        // A marker held still keeps its streaks where they lie: the hand's
+        // tremor is not travel (which would slide the felt's texture under
+        // the nib until it filled in).
+        emitDab(at: s, pressure: smoothPressure, dt: Float(min(idle, 1.0 / 15.0)),
+                ds: config.kind == .marker ? 0 : carry, taper: false, bleed: markerHeld(at: now))
         carry = 0
     }
 
@@ -354,6 +414,10 @@ public final class StrokeEngine {
             // pressure. Close dabs, as the oil brush's, since it works wet
             // paint as an empty oil brush does.
             return max(0.5, 0.1 * max(R, 1))
+        case .marker:
+            // markerCover() in CarnetCore.h sweeps the nib from one dab to
+            // the next, so the spacing need only follow the turns.
+            return max(0.5, 0.25 * max(R, 1))
         }
     }
 
@@ -364,6 +428,7 @@ public final class StrokeEngine {
         case .ink: return config.radius * 1.5 + 3
         case .oil: return config.radius * 1.42 + 3
         case .sponge: return config.radius + 3
+        case .marker: return StrokeEngine.markerReach(radius: config.radius, ds: 0, bleed: Float(StrokeEngine.markerBleedMax))
         }
     }
 
@@ -465,14 +530,32 @@ public final class StrokeEngine {
             hasDirection = true
         } else {
             // Brushes trail behind the hand; smooth the heading a little so
-            // the oil footprint does not spin on tiny wobbles.
+            // the oil footprint does not spin on tiny wobbles. The marker's
+            // heading turns with the distance travelled (fully over a dab's
+            // spacing), so the hand's tremor as it stops, a fraction of a
+            // pixel, leaves the nib as it was instead of spinning it.
             let k: Float = config.kind == .oil ? 0.30 : 0.6
-            direction = normalizeSafe(direction + (nd - direction) * k, fallback: nd)
+            let turn = config.kind == .marker ? k * min(len / max(spacing(for: smoothPressure), 0.5), 1) : k
+            direction = normalizeSafe(direction + (nd - direction) * turn, fallback: nd)
         }
     }
 
+    /// Seconds of standing still past which a marker's blot grows no more
+    /// (MARKER_BLEED_TIME in CarnetCore.h).
+    static let markerBleedMax: Double = 4
+
+    /// Conservative reach of a marker dab around its centre: the chisel's
+    /// corners swept back `ds`, grown by its bleed, the lip it floods as it
+    /// lands, the ink wicking along the paper's fibres and the edge's
+    /// wander (markerCover() in CarnetCore.h).
+    public static func markerReach(radius: Float, ds: Float, bleed: Float) -> Float {
+        let held = min(max(bleed, 0), Float(markerBleedMax))
+        return max(radius, 0.6) * (1.25 + 0.35 * held.squareRoot()) * 1.15 + max(ds, 0) + 3
+    }
+
     /// `taper: false` for a tap or a rest, which mark at full pressure.
-    private func emitDab(at s: StylusSample, pressure: Float, dt: Float, ds: Float, taper: Bool = true) {
+    private func emitDab(at s: StylusSample, pressure: Float, dt: Float, ds: Float, taper: Bool = true,
+                         bleed: Float = 0) {
         var pressure = pressure, dt = dt
         if taper && tapersStart {
             let k = startTaper(at: s.position)
@@ -501,6 +584,13 @@ public final class StrokeEngine {
                 let use = 0.0105 * ds / R * pf / max(config.load, 0.05)
                 reservoir = max(0, reservoir - use)
             }
+        case .marker:
+            // The barrel refills the nib with time; the line drains it, the
+            // more the harder the nib is pressed.
+            let fresh = config.load
+            reservoir += (1 - reservoir) * (1 - exp(-StrokeEngine.markerFeed(fresh: fresh) * max(dt, 0)))
+            let hold = StrokeEngine.markerHold(fresh: fresh) * R
+            reservoir *= exp(-max(ds, 0) * (0.55 + 0.45 * pressure) / hold)
         case .pencil, .sponge:
             break
         }
@@ -516,7 +606,8 @@ public final class StrokeEngine {
                       reservoir: reservoir,
                       seed: seed,
                       strokeTime: Float(s.timestamp - strokeStart),
-                      travel: travel)
+                      travel: travel,
+                      bleed: bleed)
         pending.append(dab)
         dabCount += 1
         lastDabPos = s.position

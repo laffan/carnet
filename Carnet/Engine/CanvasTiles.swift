@@ -55,6 +55,12 @@ struct CanvasTiles {
         case .sponge:
             // inkSpongeRadius() in CarnetCore.h.
             extent = SIMD2(repeating: max(radius, 1) + 0.65)
+        case .marker:
+            // markerCover() in CarnetCore.h: the chisel swept back to the
+            // last dab, its bleed and the ink wicking into the paper round it.
+            let ds = max(dab.ds, 0)
+            centre -= dab.dir * (0.5 * ds)
+            extent = SIMD2(repeating: StrokeEngine.markerReach(radius: radius, ds: 0.5 * ds, bleed: dab.bleed))
         }
         return PixelRect(x0: max(0, Int(floor(centre.x - extent.x))),
                          y0: max(0, Int(floor(centre.y - extent.y))),

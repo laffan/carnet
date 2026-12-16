@@ -26,7 +26,7 @@ final class DabWriter {
         for d in dabs {
             f32(d.pos.x); f32(d.pos.y); f32(d.dir.x); f32(d.dir.y); f32(d.azimuth.x); f32(d.azimuth.y)
             f32(d.pressure); f32(d.altitude); f32(d.dt); f32(d.ds); f32(d.speed)
-            f32(d.reservoir); f32(d.seed); f32(d.strokeTime); f32(d.travel); f32(0)
+            f32(d.reservoir); f32(d.seed); f32(d.strokeTime); f32(d.travel); f32(d.bleed)
         }
     }
 }
@@ -576,6 +576,98 @@ func flowScenario() -> [Action] {
             .wait(0.74), .snapshot(2), .wait(10), .snapshot(3)]
 }
 
+// Markers of five ages (Age 0, 25, 50, 75 and 100%: load 1 - age), a row
+// each: a stroke at an everyday pace that lands and lifts with the hand,
+// a quick flick landed and lifted on the move, a slow stroke, a stroke
+// that rests half-way, a touchdown held a second before it moves, and a
+// quick scribble (as Allscreen's marker scenario).
+func markerScenario() -> [Action] {
+    var a: [Action] = []
+    for (i, age) in [Float(0), 0.25, 0.5, 0.75, 1].enumerated() {
+        let y = 70 + Float(i) * 170
+        func spec(_ r: Float, _ d: Double, _ path: @escaping (Float) -> SIMD2<Float>,
+                  _ p: @escaping (Float) -> Float, pause: (Float, Double)? = nil) -> StrokeSpec {
+            StrokeSpec(tool: .marker, radius: r, load: 1 - age, seed: 0.11 + Float(i) * 0.17, color: black,
+                       duration: d, path: path, pressure: p, pause: pause)
+        }
+        // Lands and lifts with the hand: pressure eases in and out.
+        let hand: (Float) -> Float = { t in 0.55 * min(t / 0.06, 1) * min((1 - t) / 0.08, 1) + 0.02 }
+        // On the move: lands light, lifts while still going.
+        let flick: (Float) -> Float = { t in 0.5 * sin(min(max(t, 0), 1) * .pi) + 0.01 }
+        a.append(.stroke(spec(14, 0.45, wave(SIMD2(40, y), SIMD2(420, y), amp: 20, cycles: 1), hand)))
+        a.append(.stroke(spec(14, 0.12, line(SIMD2(460, y + 50), SIMD2(640, y - 50)), flick)))
+        a.append(.stroke(spec(14, 2.0, line(SIMD2(680, y - 40), SIMD2(900, y - 40)), hand)))
+        a.append(.stroke(spec(14, 0.6, line(SIMD2(680, y + 30), SIMD2(900, y + 30)), hand, pause: (0.5, 1.0))))
+        a.append(.stroke(spec(14, 0.5, line(SIMD2(940, y), SIMD2(1120, y)), { _ in 0.55 }, pause: (0.0, 1.0))))
+        a.append(.stroke(spec(9, 0.5, zigzag(origin: SIMD2(1160, y - 45), width: 200, height: 90, rows: 5), hand)))
+    }
+    a += [.snapshot(0)]
+    return a
+}
+
+/// The marker fresh and old, across the stroke and as a chisel (whose
+/// toggle travels in the water field, see run.cpp), a row each (as
+/// Allscreen's review-markers scenario). Left: a stroke that eases in and
+/// out and rests a moment before lifting; right: one that eases in and is
+/// lifted on the move, its pressure falling.
+func markerReviewScenario() -> [Action] {
+    var a: [Action] = []
+    let rows: [(Float, Bool)] = [(1, false), (0, false), (1, true), (0, true)]
+    func ease(_ t: Float) -> Float { t * t * (3 - 2 * t) }
+    func easeIn(_ t: Float) -> Float { t < 0.3 ? t * t / 0.6 : 0.15 + (t - 0.3) / 0.7 * 0.85 }
+    for (i, row) in rows.enumerated() {
+        let y = 75 + Float(i) * 150
+        func spec(_ path: @escaping (Float) -> SIMD2<Float>, _ p: @escaping (Float) -> Float, _ d: Double) -> StrokeSpec {
+            StrokeSpec(tool: .marker, radius: 30, load: row.0, water: row.1 ? 1 : 0, color: black,
+                       duration: d, path: path, pressure: p)
+        }
+        let l = line(SIMD2(70, y), SIMD2(640, y + 8)), r = line(SIMD2(730, y + 6), SIMD2(1330, y - 4))
+        // Left: eased in and out, then held 0.3 s with the hand's tremor
+        // (a fraction of a pixel; the Pencil keeps reporting while held).
+        a.append(.stroke(spec({ t in
+            let u = min(t / 0.75, 1)
+            let w = max(t - 0.7, 0) * 20
+            return l(ease(u)) + SIMD2(0.5 * sin(t * 311) * min(w, 1), 0.5 * cos(t * 217 + 1) * min(w, 1))
+        }, { t in 0.25 + 0.5 * min(t * 5, 1) }, 1.4)))
+        a.append(.stroke(spec({ t in r(easeIn(t)) }, { t in 0.25 + 0.5 * min(t * 5, 1) * (1 - 0.8 * max(t - 0.75, 0) / 0.25) },
+                              0.8)))
+        a.append(.wait(0.2))
+    }
+    a.append(.wait(1.5))
+    a.append(.snapshot(0))
+    return a
+}
+
+/// Markers in colour on Carnet's paper: black, sepia and ultramarine
+/// lines crossing, a yellow line over them all, and the same over an ink
+/// wash and an oil stroke (a marker's ink is laid dry, as a dye, over
+/// what is there: where inks cross, the denser of the two shows in each
+/// channel).
+func markerColourScenario() -> [Action] {
+    var a: [Action] = []
+    let yellow = color(236, 196, 40), white = color(250, 250, 248)
+    a.append(.stroke(StrokeSpec(tool: .ink, radius: 30, load: 0.8, water: 0.6, color: ultramarine, duration: 1.0,
+                                path: line(SIMD2(80, 470), SIMD2(1300, 470)), pressure: { _ in 0.8 })))
+    a.append(.stroke(StrokeSpec(tool: .oil, radius: 26, load: 0.9, color: sepia, duration: 1.0,
+                                path: line(SIMD2(80, 640), SIMD2(1300, 640)), pressure: { _ in 0.7 })))
+    a.append(.wait(4))
+    a.append(.dry)
+    for (i, c) in [black, sepia, ultramarine].enumerated() {
+        let x = 200 + Float(i) * 300
+        a.append(.stroke(StrokeSpec(tool: .marker, radius: 14, load: 0.9, seed: 0.2 + Float(i) * 0.2, color: c,
+                                    duration: 0.7, path: line(SIMD2(x, 60), SIMD2(x + 160, 760)),
+                                    pressure: { t in 0.55 * min(t / 0.06, 1) * min((1 - t) / 0.08, 1) + 0.02 })))
+    }
+    for (i, c) in [yellow, white].enumerated() {
+        let y = 180 + Float(i) * 160
+        a.append(.stroke(StrokeSpec(tool: .marker, radius: 14, load: 0.9, seed: 0.7 + Float(i) * 0.1, color: c,
+                                    duration: 1.0, path: wave(SIMD2(60, y), SIMD2(1340, y + 520), amp: 30, cycles: 1),
+                                    pressure: { t in 0.55 * min(t / 0.06, 1) * min((1 - t) / 0.08, 1) + 0.02 })))
+    }
+    a.append(.snapshot(0))
+    return a
+}
+
 // MARK: - main
 
 let args = CommandLine.arguments
@@ -605,6 +697,9 @@ case "interact": sim.run(interactScenario())
 case "blend": sim.run(blendScenario())
 case "papers": sim.run(paperSwitchScenario())
 case "stamps": sim.run(stampScenario())
+case "markers": sim.run(markerScenario())
+case "review-markers": sim.run(markerReviewScenario())
+case "marker-colours": sim.run(markerColourScenario())
 case "trim": sim.run(trimScenario(trimmed: args.count > 3 && args[3] == "trimmed", sim: sim))
 case "swatch":
     guard args.count >= 4, args[3] == "pencil" || Float(args[3]).map({ (0...1).contains($0) }) == true else {
