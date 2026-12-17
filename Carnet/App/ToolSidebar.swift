@@ -203,9 +203,14 @@ final class ScrubControl: UIControl {
 /// settings saved with other sizes take the nearest.
 enum BrushSize {
     /// Each size's width (px across) for a tool: the brushes 20 to 150,
-    /// the pencil 4 to 25, each step about half again the last.
+    /// the pencil 4 to 25, the marker 8 to 60 (a fine poster marker's 1.5 mm
+    /// to a broad one's 10 mm), each step about half again the last.
     static func diameters(_ kind: ToolKind) -> [Float] {
-        kind == .pencil ? [4, 6, 8, 12, 17, 25] : [20, 30, 45, 67, 100, 150]
+        switch kind {
+        case .pencil: return [4, 6, 8, 12, 17, 25]
+        case .marker: return [8, 12, 18, 27, 40, 60]
+        default: return [20, 30, 45, 67, 100, 150]
+        }
     }
     static let names = ["S1", "S2", "M1", "M2", "L1", "L2"]
     static var count: Int { names.count }
@@ -345,6 +350,8 @@ extension ToolPreset {
             let shapes = ["Round", "Square", "Torn"]
             let s = shapes[min(max(Int((shape ?? 0).rounded()), 0), 2)]
             return "\(size) · Absorb \(pc(load)) · Softness \(pc(paintDensity)) · \(s)"
+        case .marker:
+            return "\(size) · Age \(pc(1 - load))" + ((chisel ?? false) ? " · Chisel" : "")
         }
     }
 }
@@ -388,6 +395,8 @@ struct ToolPreset: Codable, Equatable {
     /// Pencil: its grade's hardness (PencilGrade); absent in older presets,
     /// which were the 4B the pencil was before grades.
     var hardness: Float?
+    /// Marker: a chisel nib; absent in older presets (a nib across the stroke).
+    var chisel: Bool? = nil
 
     var kind: ToolKind { ToolKind(rawValue: tool) ?? .ink }
 
@@ -770,10 +779,23 @@ enum SidebarIcons {
         return image.withRenderingMode(.alwaysTemplate)
     }
 
+    /// The marker's chisel toggle: a chisel's slanted face (a check on it
+    /// when on), as the soluble toggle's drop.
+    static func chisel(on: Bool, pointSize: CGFloat = 17) -> UIImage? {
+        toggled(on ? "parallelogram.fill" : "parallelogram", fallback: on ? "rectangle.fill" : "rectangle",
+                on: on, pointSize: pointSize)
+    }
+
     /// A drop of water, filled with a check mark when on, outlined when off.
     static func soluble(on: Bool, pointSize: CGFloat = 17) -> UIImage? {
+        toggled(on ? "drop.fill" : "drop", fallback: nil, on: on, pointSize: pointSize)
+    }
+
+    /// A toggle's symbol, with a green check on it when on.
+    private static func toggled(_ symbol: String, fallback: String?, on: Bool, pointSize: CGFloat) -> UIImage? {
         let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
-        guard let drop = UIImage(systemName: on ? "drop.fill" : "drop", withConfiguration: config) else { return nil }
+        guard let drop = UIImage(systemName: symbol, withConfiguration: config)
+                ?? fallback.flatMap({ UIImage(systemName: $0, withConfiguration: config) }) else { return nil }
         guard on, let check = UIImage(systemName: "checkmark.circle.fill",
                                        withConfiguration: UIImage.SymbolConfiguration(pointSize: pointSize * 0.55,
                                                                                       weight: .bold)) else { return drop }
@@ -1240,15 +1262,15 @@ enum ToolArt {
             Look(grade: PencilGrade.name(of: hardness), soluble: soluble)
         }
 
-        /// The look of `kind` with these settings (nil for the sponge,
-        /// whose picture shows none).
+        /// The look of `kind` with these settings (nil for the sponge and
+        /// the marker, whose pictures show none).
         static func of(_ kind: ToolKind, load: Float, water: Float, density: Float,
                        hardness: Float?, soluble: Bool) -> Look? {
             switch kind {
             case .ink: return .ink(load: load, water: water)
             case .oil: return .oil(paint: load, density: density)
             case .pencil: return .pencil(hardness: hardness ?? PencilGrade.defaultHardness, soluble: soluble)
-            case .sponge: return nil
+            case .sponge, .marker: return nil
             }
         }
 
@@ -1276,6 +1298,10 @@ enum ToolArt {
     ]
     // END GENERATED
 
+    /// Pictures cut by hand, not by the script: the marker (its chisel's
+    /// face, in points, at the picture's size).
+    static let drawnTips: [ToolKind: [CGFloat]] = [.marker: [11.4]]
+
     /// How far a picture may be drawn smaller or larger than it was cut,
     /// to bring its tip to the brush's width, and how tall it may get.
     static let minScale: CGFloat = 0.6
@@ -1289,7 +1315,7 @@ enum ToolArt {
     /// its tip (this holds the sponge, which isn't lengthened, a little
     /// larger).
     static func pick(_ kind: ToolKind, width: CGFloat, reach: CGFloat = 76) -> (index: Int, scale: CGFloat) {
-        guard let t = tips[kind], !t.isEmpty else { return (0, 1) }
+        guard let t = tips[kind] ?? drawnTips[kind], !t.isEmpty else { return (0, 1) }
         let w = max(width, 0.25)
         var best = 0
         for i in t.indices where abs(log(t[i] / w)) < abs(log(t[best] / w)) { best = i }
@@ -1308,6 +1334,7 @@ enum ToolArt {
         case .ink: word = "ink"
         case .oil: word = "oil"
         case .sponge: word = "sponge"
+        case .marker: word = "marker"
         }
         return "tool-\(word)-\(index)"
     }

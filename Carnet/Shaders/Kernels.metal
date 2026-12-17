@@ -193,6 +193,34 @@ kernel void k_pencil(constant CarnetUniforms& U               [[buffer(BUF_UNIFO
 }
 
 // ---------------------------------------------------------------------------
+// The marker: one threadgroup per touched tile, as k_pencil. The nib's
+// cover over the tile's dabs, laid into the stain as dry ink; where ink is
+// already as dense, nothing changes (a flat line).
+// ---------------------------------------------------------------------------
+kernel void k_marker(constant CarnetUniforms& U                [[buffer(BUF_UNIFORMS)]],
+                     device const CarnetDab* dabs               [[buffer(BUF_DABS)]],
+                     device const uint2* bins                  [[buffer(BUF_TILES)]],
+                     texture2d<float, access::read_write> stain [[texture(TEX_STAIN)]],
+                     uint2 tg [[threadgroup_position_in_grid]],
+                     uint2 tid [[thread_position_in_threadgroup]])
+{
+    uint2 bin = bins[tg.x];
+    int2 p = tilePixel(bin.x, tid);
+    if (!insideCanvas(p, U)) return;
+    float2 x = carnet::toF2(p) + 0.5f;
+    float m = 0.0f;
+    for (uint mask = bin.y; mask != 0; mask &= mask - 1u) {
+        m = max(m, carnet::markerCover(x, dabs[ctz(mask)], U.tool, U.surface.resScale));
+    }
+    if (m <= 0.0f) return;
+    uint2 c = carnet::toU2(p);
+    float4 st = stain.read(c);
+    float4 od = carnet::markerStain(U.tool.color.xyz, m);
+    if (od.x <= st.x && od.y <= st.y && od.z <= st.z && od.w <= st.w) return;
+    stain.write(carnet::roundHalf(max(st, od)), c);
+}
+
+// ---------------------------------------------------------------------------
 // Ink brush: accumulate each tile's dabs in stroke order into the
 // current wet film, including film laid by previous dabs in this batch.
 // ---------------------------------------------------------------------------

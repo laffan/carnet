@@ -35,6 +35,9 @@ struct ToolState {
     var shape: Float = 0
     /// Pencil: a water-soluble lead, whose marks water dissolves.
     var soluble = false
+    /// Marker: a chisel nib, following the Pencil's lean; otherwise the
+    /// nib sits square across the stroke.
+    var chisel = false
     /// Pencil: its grade (0 = 8B ... 1 = 6H); nil draws as the pencil did
     /// before grades (strokes older versions recorded).
     var hardness: Float? = PencilGrade.defaultHardness
@@ -71,6 +74,7 @@ struct ToolState {
         p.shape = kind == .sponge ? shape : 0
         p.erase = erases ? 1 : 0
         p.hardness = kind == .pencil ? (hardness ?? -1) : 0
+        p.chisel = kind == .marker && chisel ? 1 : 0
         return p
     }
 
@@ -97,13 +101,13 @@ struct ToolState {
         RecordedTool(kind: kind, radius: radius, load: load, water: water, presence: presence,
                      paintDensity: paintDensity, color: color, seed: seed, shape: shape,
                      soluble: kind == .pencil && soluble, erase: erases,
-                     hardness: kind == .pencil ? hardness : nil)
+                     hardness: kind == .pencil ? hardness : nil, chisel: kind == .marker && chisel)
     }
 
     init(kind: ToolKind, radius: Float, load: Float, water: Float = 0, presence: Float = 0.5,
          paintDensity: Float = 0.5, color: SIMD3<Float>, resScale: Float = 1, density: Float = 1,
          seed: Float = 0.5, shape: Float = 0, soluble: Bool = false, erase: Bool = false,
-         hardness: Float? = PencilGrade.defaultHardness) {
+         hardness: Float? = PencilGrade.defaultHardness, chisel: Bool = false) {
         self.kind = kind
         self.radius = radius
         self.load = load
@@ -118,12 +122,13 @@ struct ToolState {
         self.soluble = soluble
         self.erase = erase
         self.hardness = hardness
+        self.chisel = chisel
     }
 
     init(_ r: RecordedTool, for doc: StrokeDocument) {
         self.init(kind: r.kind, radius: r.radius, load: r.load, water: r.water, presence: r.presence,
                   paintDensity: r.paintDensity, color: r.color, resScale: doc.scale, density: doc.density, seed: r.seed,
-                  shape: r.shape, soluble: r.soluble, erase: r.erase, hardness: r.hardness)
+                  shape: r.shape, soluble: r.soluble, erase: r.erase, hardness: r.hardness, chisel: r.chisel)
     }
 }
 
@@ -630,7 +635,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         let names = ["k_paperInit", "k_canvasClear", "k_coarsePaper", "k_coarseClear", "k_pencil", "k_inkDeposit",
                      "k_inkFine", "k_inkCopy", "k_inkCoarse", "k_coarseCopy", "k_oilBrushLoad",
                      "k_oilBrush", "k_oilCanvas", "k_solvent", "k_dryAll", "k_composite", "k_shiftLayer",
-                     "k_liftPiece", "k_pieceFromImage", "k_placePiece", "k_tear", "k_pieceRaster", "k_stamp"]
+                     "k_liftPiece", "k_pieceFromImage", "k_placePiece", "k_tear", "k_pieceRaster", "k_stamp",
+                     "k_marker"]
         for n in names {
             guard let f = lib.makeFunction(name: n) else {
                 throw NSError(domain: "Carnet", code: 2,
@@ -3389,6 +3395,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         s.seed = d.seed
         s.strokeTime = d.strokeTime
         s.travel = d.travel
+        s.pad1 = d.bleed
         return s
     }
 
@@ -3469,6 +3476,10 @@ final class Renderer: NSObject, MTKViewDelegate {
             // exchange then smears wet ink and paint and smudges pencil.
             encodeDabTiles(seg, enc: enc, now: now)
             encodeBrushExchange(seg.dabs, tool: t, mode: Int32(CARNET_EXCHANGE_SPONGE), enc: enc, now: now)
+
+        case .marker:
+            // k_marker lays its dry ink into the stain.
+            encodeDabTiles(seg, enc: enc, now: now)
         }
     }
 
@@ -3552,9 +3563,12 @@ final class Renderer: NSObject, MTKViewDelegate {
         let t = seg.tool
         // The sponge works on the ink layer through the same kernel.
         let isInk = t.kind == .ink || t.kind == .sponge
+        let isMarker = t.kind == .marker
         setUniforms(enc, uniforms(tool: t))
         enc.setTexture(paper, index: Int(TEX_PAPER))
-        if isInk {
+        if isMarker {
+            enc.setTexture(stain, index: Int(TEX_STAIN))
+        } else if isInk {
             enc.setTexture(ink, index: Int(TEX_INK))
             enc.setTexture(stain, index: Int(TEX_STAIN))
             enc.setTexture(lead, index: Int(TEX_LEAD))
@@ -3591,7 +3605,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             guard !bins.isEmpty else { continue }
             upload(dabs, to: enc, index: Int(BUF_DABS))
             upload(bins, to: enc, index: Int(BUF_TILES))
-            dispatchTiles(enc, isInk ? "k_inkDeposit" : "k_pencil", count: bins.count)
+            dispatchTiles(enc, isMarker ? "k_marker" : isInk ? "k_inkDeposit" : "k_pencil", count: bins.count)
         }
     }
 

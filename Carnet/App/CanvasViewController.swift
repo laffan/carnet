@@ -43,6 +43,9 @@ final class CanvasViewController: UIViewController {
         var keptSeed: Float?
         /// Pencil: a water-soluble lead.
         var soluble = false
+        /// Marker: a chisel nib, following the Pencil's lean; otherwise the
+        /// nib sits square across the stroke.
+        var chisel = false
         /// Pencil: its grade's hardness (PencilGrade), 0 = 8B ... 1 = 6H.
         var hardness: Float = PencilGrade.defaultHardness
         var color: UIColor
@@ -70,9 +73,9 @@ final class CanvasViewController: UIViewController {
     private let backgroundWell = UIColorWell()
 
     private static let toolNames: [ToolKind: String] = [.ink: "Ink brush", .pencil: "Pencil", .oil: "Oil",
-                                                        .sponge: "Sponge"]
+                                                        .sponge: "Sponge", .marker: "Marker"]
     /// The tools, top to bottom in the sidebar.
-    private static let toolOrder: [ToolKind] = [.pencil, .ink, .oil, .sponge]
+    private static let toolOrder: [ToolKind] = [.pencil, .ink, .marker, .oil, .sponge]
     /// The brush palette's buttons, one per tool.
     private var paletteButtons: [ToolKind: UIButton] = [:]
     /// The other end of the current tool, picked with a double tap on the
@@ -100,6 +103,8 @@ final class CanvasViewController: UIViewController {
     private let keepPatternButton = UIButton(type: .system)
     // Pencil: a water-soluble lead.
     private let solubleButton = UIButton(type: .system)
+    // Marker: a chisel nib.
+    private let chiselButton = UIButton(type: .system)
     // Ink: how long a typical stroke stays wet, and Dry (everything, now).
     private let dryTimeScrub = ScrubControl(title: "Dry time")
     private let dryButton = UIButton(type: .system)
@@ -338,6 +343,9 @@ final class CanvasViewController: UIViewController {
         // hard sea sponge.
         .sponge: ToolPrefs(radius: BrushSize.radius(ofIndex: 2, .sponge), load: 0.8, paintDensity: 0.7,
                            color: CanvasViewController.srgb(255, 255, 255)),
+        // A fresh black marker (its load is how fresh: Age is 1 - load).
+        .marker: ToolPrefs(radius: BrushSize.radius(ofIndex: 2, .marker), load: 0.85,
+                           color: CanvasViewController.srgb(13, 14, 17)),
     ]
 
     private static func srgb(_ r: Int, _ g: Int, _ b: Int) -> UIColor {
@@ -1307,6 +1315,11 @@ final class CanvasViewController: UIViewController {
         if !order.isEmpty, !order.contains("ruler") {
             order.insert("ruler", at: order.firstIndex(of: "cut").map { $0 + 1 } ?? order.count)
         }
+        // So did the marker: under the ink brush.
+        let markerID = Self.sidebarID(.marker)
+        if !order.isEmpty, !order.contains(markerID) {
+            order.insert(markerID, at: order.firstIndex(of: Self.sidebarID(.ink)).map { $0 + 1 } ?? order.count)
+        }
         let defaults = ["cut", "ruler"] + Self.toolOrder.map { Self.sidebarID($0) } + ["stamp"]
         for id in defaults where !order.contains(id) { order.append(id) }
         for id in Array(NSOrderedSet(array: order)) as? [String] ?? defaults {
@@ -1374,10 +1387,14 @@ final class CanvasViewController: UIViewController {
         solubleButton.accessibilityLabel = "Water soluble"
         solubleButton.accessibilityHint = "Water dissolves the pencil's marks, like a watercolour pencil."
         solubleButton.addAction(UIAction { [weak self] _ in self?.toggleSoluble() }, for: .touchUpInside)
+        buildSmallButton(chiselButton, title: "Chisel", image: nil)
+        chiselButton.accessibilityLabel = "Chisel nib"
+        chiselButton.accessibilityHint = "A chisel nib, its broad edge across the way the Pencil leans: lines broad or thin by direction, with slanted ends. Off, the nib sits square across the stroke."
+        chiselButton.addAction(UIAction { [weak self] _ in self?.toggleChisel() }, for: .touchUpInside)
         buildStampOptions()
         // The tray is as wide as the tool's button, less a sliver each side.
         for v in [sizeScrub, gradeScrub, loadScrub, waterScrub, presenceScrub, densityScrub, shapeButton, keepPatternButton,
-                  solubleButton, dryTimeScrub, dryButton, stampScrub, inkScrub] as [UIView] {
+                  solubleButton, chiselButton, dryTimeScrub, dryButton, stampScrub, inkScrub] as [UIView] {
             v.widthAnchor.constraint(equalToConstant: Self.toolButtonWidth - 4).isActive = true
             toolOptions.addArrangedSubview(v)
         }
@@ -1663,7 +1680,7 @@ final class CanvasViewController: UIViewController {
     /// Draws each pictured button for what it shows now: the tool's size
     /// picture whose tip is as wide as its mark (drawn a little larger or
     /// smaller to match, see ToolArt.pick), its tip in its colour (not the
-    /// sponge's) as its settings have it (ToolArt.Look), turned round while
+    /// sponge's or the marker's) as its settings have it (ToolArt.Look), turned round while
     /// its other end is in use, and pulled out when selected. Only the
     /// ones that changed are drawn again.
     private func refreshToolArt() {
@@ -1673,7 +1690,8 @@ final class CanvasViewController: UIViewController {
             let pick = ToolArt.pick(kind, width: markWidth(radius: p.radius))
             let on = brushActive && kind == currentTool
             let flipped = on && erasing && Self.eraseSymbols[kind] != nil
-            items.append((b, ToolArt.name(kind, index: pick.index), kind == .sponge ? nil : Self.srgb(p.color),
+            items.append((b, ToolArt.name(kind, index: pick.index),
+                          kind == .sponge || kind == .marker ? nil : Self.srgb(p.color),
                           flipped, on, pick.scale, look(kind, p)))
         }
         items.append((cutButton, "tool-cut", nil, false, cutMode, 1, nil))
@@ -1979,6 +1997,22 @@ final class CanvasViewController: UIViewController {
         solubleButton.accessibilityValue = on ? "On" : "Off"
     }
 
+    /// The marker's chisel toggle: a chisel's face, checked when on.
+    private func updateChiselOption() {
+        let on = prefs[.marker]?.chisel ?? false
+        chiselButton.configuration?.image = SidebarIcons.chisel(on: on)
+        chiselButton.configuration?.baseForegroundColor = on ? UIColor.tintColor : UIColor.secondaryLabel
+        chiselButton.accessibilityValue = on ? "On" : "Off"
+    }
+
+    private func toggleChisel() {
+        guard var p = prefs[.marker] else { return }
+        p.chisel.toggle()
+        prefs[.marker] = p
+        updateChiselOption()
+        pushTool()
+    }
+
     private func toggleSoluble() {
         guard var p = prefs[.pencil] else { return }
         p.soluble.toggle()
@@ -2034,7 +2068,8 @@ final class CanvasViewController: UIViewController {
                           color: ToolPreset.components(of: p.color),
                           shape: sponge ? p.shape : nil, patternSeed: sponge ? p.keptSeed : nil,
                           soluble: kind == .pencil ? p.soluble : nil,
-                          hardness: kind == .pencil ? p.hardness : nil)
+                          hardness: kind == .pencil ? p.hardness : nil,
+                          chisel: kind == .marker ? p.chisel : nil)
     }
 
     private func savePreset() {
@@ -2067,6 +2102,7 @@ final class CanvasViewController: UIViewController {
             p.shape = preset.shape ?? 0
             p.keptSeed = preset.patternSeed
         }
+        if kind == .marker { p.chisel = preset.chisel ?? false }
         if kind == .pencil {
             p.soluble = preset.soluble ?? false
             p.hardness = PencilGrade.snapped(preset.hardness ?? PencilGrade.defaultHardness)
@@ -2433,8 +2469,10 @@ final class CanvasViewController: UIViewController {
         updateToolPalette()
         guard let p = prefs[kind] else { return }
         sizeScrub.value = BrushSize.value(ofRadius: p.radius, kind)
-        loadScrub.title = kind == .oil ? "Paint" : kind == .sponge ? "Absorb" : "Load"
-        loadScrub.value = p.load
+        loadScrub.title = kind == .oil ? "Paint" : kind == .sponge ? "Absorb" : kind == .marker ? "Age" : "Load"
+        loadScrub.accessibilityHint = kind == .marker
+            ? "Slide up for an older marker, whose line streaks, down for a fresh one." : nil
+        loadScrub.value = kind == .marker ? 1 - p.load : p.load
         waterScrub.value = p.water
         presenceScrub.value = p.presence
         densityScrub.value = p.paintDensity
@@ -2459,6 +2497,8 @@ final class CanvasViewController: UIViewController {
         updateSpongeOptions()
         solubleButton.isHidden = kind != .pencil
         updateSolubleOption()
+        chiselButton.isHidden = kind != .marker
+        updateChiselOption()
         dryTimeScrub.isHidden = kind != .ink
         dryButton.isHidden = kind != .ink
         stampScrub.isHidden = brush
@@ -2819,7 +2859,8 @@ final class CanvasViewController: UIViewController {
                           color: Self.linear(p.color), shape: p.shape,
                           soluble: currentTool == .pencil && p.soluble,
                           erase: erasing && Self.eraseSymbols[currentTool] != nil,
-                          hardness: currentTool == .pencil ? p.hardness : nil)
+                          hardness: currentTool == .pencil ? p.hardness : nil,
+                          chisel: currentTool == .marker && p.chisel)
         t.keptSeed = currentTool == .sponge ? p.keptSeed : nil
         renderer?.tool = t
         // The scratch paper paints with the same tool.
@@ -2912,7 +2953,8 @@ final class CanvasViewController: UIViewController {
 
     @objc private func loadChanged() {
         guard var p = prefs[currentTool] else { return }
-        p.load = loadScrub.value
+        // The marker's scrub is its Age.
+        p.load = currentTool == .marker ? 1 - loadScrub.value : loadScrub.value
         prefs[currentTool] = p
         pushTool()
     }
