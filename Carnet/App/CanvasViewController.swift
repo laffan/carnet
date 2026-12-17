@@ -1691,7 +1691,7 @@ final class CanvasViewController: UIViewController {
             let on = brushActive && kind == currentTool
             let flipped = on && erasing && Self.eraseSymbols[kind] != nil
             items.append((b, ToolArt.name(kind, index: pick.index),
-                          kind == .sponge || kind == .marker ? nil : Self.srgb(p.color),
+                          kind == .sponge ? nil : Self.srgb(p.color),
                           flipped, on, pick.scale, look(kind, p)))
         }
         items.append((cutButton, "tool-cut", nil, false, cutMode, 1, nil))
