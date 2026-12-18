@@ -41,6 +41,9 @@ final class DocumentLibrary {
         /// When the drawing was first saved (nil for drawings saved before
         /// this was kept).
         var created: Date? = nil
+        /// Reference pixels per inch, for a scrap made to a print size
+        /// (New > Print); nil for one made to the screen's size.
+        var dpi: Float? = nil
     }
 
     /// A notebook: pages of one size, in order.
@@ -69,6 +72,15 @@ final class DocumentLibrary {
         var size: SIMD2<Float> { SIMD2<Float>(width, height) }
         /// The closed notebook's shape: one folded page, width over height.
         var foldedAspect: CGFloat { height > 0 ? CGFloat(width / 2 / height) : 0.75 }
+        /// The closed notebook's long edge on this screen at the size it
+        /// prints, in points, as a page is shown at 1:1: a folded page of
+        /// a notebook made to a print size is its inches, one made to the
+        /// screen's size a reference pixel to a screen pixel.
+        func coverLongEdge(pointsPerInch: CGFloat, screenScale: CGFloat) -> CGFloat {
+            let long = CGFloat(max(width / 2, height))
+            if let dpi = dpi, dpi > 0 { return long / CGFloat(dpi) * pointsPerInch }
+            return long / max(screenScale, 1)
+        }
         var canvasSize: (width: Int, height: Int) { StrokeDocument.canvasSize(size: size, scale: scale) }
         /// The page it opens to.
         var openPage: UUID? { currentPage.flatMap { pages.contains($0) ? $0 : nil } ?? pages.first }
@@ -196,6 +208,13 @@ final class DocumentLibrary {
 
     /// The notebook a drawing is a page of (nil for a scrap).
     func notebook(ofPage id: UUID) -> Notebook? { notebooks.first { $0.pages.contains(id) } }
+
+    /// Reference pixels per inch of a drawing made to a print size: its
+    /// notebook's, or the scrap's own (nil: made to the screen's size).
+    func dpi(of id: UUID) -> Float? {
+        if let n = notebook(ofPage: id) { return n.dpi }
+        return entries.first { $0.id == id }?.dpi
+    }
 
     func entry(_ id: UUID) -> Entry? { entries.first { $0.id == id } }
 
@@ -587,13 +606,16 @@ final class DocumentLibrary {
 
     /// Saves the document's strokes and details. Call on the main thread:
     /// the strokes are encoded now, written in the background.
-    func save(_ doc: StrokeDocument) {
+    /// Saves `doc`; `dpi` gives a new drawing its print size (a drawing
+    /// already listed keeps its own).
+    func save(_ doc: StrokeDocument, dpi: Float? = nil) {
         let size = doc.canvasSize
         // A drawing already listed keeps the date it was first saved (none
         // for one saved before that was kept); a new one starts now.
-        let created: Date? = entries.first(where: { $0.id == doc.id }).map { $0.created } ?? Date()
+        let listed = entries.first(where: { $0.id == doc.id })
+        let created: Date? = listed.map { $0.created } ?? Date()
         let entry = Entry(id: doc.id, name: doc.name, width: size.width, height: size.height, modified: doc.modified,
-                          created: created)
+                          created: created, dpi: listed?.dpi ?? dpi)
         let data = doc.encoded()
         if let i = entries.firstIndex(where: { $0.id == doc.id }) { entries.remove(at: i) }
         entries.insert(entry, at: 0)
