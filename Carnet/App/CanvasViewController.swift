@@ -558,6 +558,9 @@ final class CanvasViewController: UIViewController {
     /// screen, cut straight by its edge as the tools' pictures are.
     private func buildScratchPaper(device: MTLDevice) {
         guard let sr = Renderer(device: device) else { return }
+        // Fitted to its strip, not shown at a print size (Zoom is the
+        // page's alone).
+        sr.show(.fit, scale: 1)
         let sv = CanvasView(frame: CGRect(x: 0, y: 0, width: Self.sidebarWidth, height: 100), device: device)
         sv.renderer = sr
         sv.delegate = sr

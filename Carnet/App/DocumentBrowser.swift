@@ -366,6 +366,11 @@ final class DocumentBrowserViewController: UIViewController, UIContextMenuIntera
         var rowWidth: CGFloat = 0
         for v in notebookViews {
             guard case .notebook(let n) = v.item else { continue }
+            // At the size it prints (as its pages open at 1:1), unless
+            // that is larger than the desk's covers.
+            let actual = n.coverLongEdge(pointsPerInch: CGFloat(CanvasViewController.screenPointsPerInch),
+                                         screenScale: scale)
+            let longEdge = min(longEdge, max(actual.rounded(), 60))
             let cover = coverImage(n, longEdge: longEdge, scale: scale)
             let face = NotebookCover.layout(aspect: n.foldedAspect, longEdge: longEdge).face
             let size = v.setCover(cover, face: face)
@@ -1586,6 +1591,10 @@ final class CoverDecoratorViewController: UIViewController, UIPencilInteractionD
             c.backgroundColor = .clear
             c.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
             c.layer.mask = faceMask
+            // The face's paint fills its canvas view, over the leather
+            // drawn under it (not shown at a print size, as a page is:
+            // the cover as a whole is, see viewDidLayoutSubviews).
+            r.show(.fit, scale: 1)
             // A double tap on the Pencil turns to the Solvent and back.
             let pencilTap = UIPencilInteraction()
             pencilTap.delegate = self
@@ -1620,7 +1629,12 @@ final class CoverDecoratorViewController: UIViewController, UIPencilInteractionD
         let box = stage.bounds.insetBy(dx: 12, dy: 12)
         let size = layout.size
         guard box.width > 0, box.height > 0, size.width > 0 else { return }
-        let f = min(box.width / size.width, box.height / size.height)
+        // The cover at the size it prints, as its pages open at 1:1, or
+        // smaller where that doesn't fit.
+        let actual = notebook.coverLongEdge(pointsPerInch: CGFloat(CanvasViewController.screenPointsPerInch),
+                                            screenScale: view.window?.screen.scale ?? traitCollection.displayScale)
+        // (The layout's body, the folded page, has the long edge longEdge.)
+        let f = min(box.width / size.width, box.height / size.height, actual / Self.longEdge)
         let frame = CGRect(x: box.midX - size.width * f / 2, y: box.midY - size.height * f / 2,
                            width: size.width * f, height: size.height * f)
         coverView.frame = frame

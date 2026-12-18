@@ -72,6 +72,15 @@ final class DocumentLibrary {
         var size: SIMD2<Float> { SIMD2<Float>(width, height) }
         /// The closed notebook's shape: one folded page, width over height.
         var foldedAspect: CGFloat { height > 0 ? CGFloat(width / 2 / height) : 0.75 }
+        /// The closed notebook's long edge on this screen at the size it
+        /// prints, in points, as a page is shown at 1:1: a folded page of
+        /// a notebook made to a print size is its inches, one made to the
+        /// screen's size a reference pixel to a screen pixel.
+        func coverLongEdge(pointsPerInch: CGFloat, screenScale: CGFloat) -> CGFloat {
+            let long = CGFloat(max(width / 2, height))
+            if let dpi = dpi, dpi > 0 { return long / CGFloat(dpi) * pointsPerInch }
+            return long / max(screenScale, 1)
+        }
         var canvasSize: (width: Int, height: Int) { StrokeDocument.canvasSize(size: size, scale: scale) }
         /// The page it opens to.
         var openPage: UUID? { currentPage.flatMap { pages.contains($0) ? $0 : nil } ?? pages.first }
