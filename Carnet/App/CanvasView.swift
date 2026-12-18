@@ -413,6 +413,10 @@ final class PieceOverlay: UIView, UIGestureRecognizerDelegate {
 
     private let frameLayer = CAShapeLayer()
     private let frameShade = CAShapeLayer()
+    /// Everything but the floating piece (a cut, or a pasted image) is
+    /// shaded a little, so it stands out from the rest of the canvas.
+    private let dimLayer = CAShapeLayer()
+    static let dimAlpha: CGFloat = 0.3
     private let gridLayer = CAShapeLayer()
     private let handleLayer = CAShapeLayer()
     private let repeatLayer = CAShapeLayer()
@@ -503,6 +507,10 @@ final class PieceOverlay: UIView, UIGestureRecognizerDelegate {
         pinLayer.shadowOpacity = 0.35
         pinLayer.shadowRadius = 1.5
         pinLayer.shadowOffset = .zero
+        dimLayer.fillColor = UIColor(white: 0, alpha: Self.dimAlpha).cgColor
+        dimLayer.fillRule = .evenOdd
+        dimLayer.strokeColor = nil
+        layer.addSublayer(dimLayer)
         for l in [frameShade, frameLayer, gridLayer, meshLayer, handleLayer, repeatLayer, dotLayer, pinLayer] {
             layer.addSublayer(l)
         }
@@ -1458,12 +1466,14 @@ final class PieceOverlay: UIView, UIGestureRecognizerDelegate {
             copies = []
             dots = []
             repeatHandles = []
-            for l in [frameLayer, frameShade, gridLayer, handleLayer, repeatLayer, meshLayer, dotLayer, pinLayer] { l.path = nil }
+            for l in [frameLayer, frameShade, gridLayer, handleLayer, repeatLayer, meshLayer, dotLayer, pinLayer,
+                      dimLayer] { l.path = nil }
             return
         }
         copies = renderer?.pieceCopies(scale: viewScale) ?? []
         outer = gridCorners()
         outline = copiesOutline()
+        dimLayer.path = dimPath()
         // The knob stands off the middle of the top edge, away from the centre.
         let mid = CGPoint(x: (corners[0].x + corners[1].x) / 2, y: (corners[0].y + corners[1].y) / 2)
         let c = center(of: corners)
@@ -1680,6 +1690,27 @@ final class PieceOverlay: UIView, UIGestureRecognizerDelegate {
 
     /// The outline round the copies: along the outer edges of the copies
     /// on the grid's edge, clockwise from the top left.
+    /// The shade's shape: the whole view, less what floats (the cut's own
+    /// outline; a pasted image's frame; each copy's frame when repeated).
+    private func dimPath() -> CGPath {
+        let path = CGMutablePath()
+        path.addRect(bounds.insetBy(dx: -2, dy: -2))
+        if copies.count > 1 {
+            for c in copies where c.corners.count == 4 {
+                path.addLines(between: c.corners)
+                path.closeSubpath()
+            }
+        } else if let r = renderer, let points = r.pieceOutline(), points.count >= 3 {
+            let shown = points.map { r.viewPoint(fromCanvasPoint: $0, scale: viewScale) }
+            path.addLines(between: shown)
+            path.closeSubpath()
+        } else if corners.count == 4 {
+            path.addLines(between: corners)
+            path.closeSubpath()
+        }
+        return path
+    }
+
     private func copiesOutline() -> CGPath? {
         let path = CGMutablePath()
         guard copies.count > 1, let g = renderer?.pieceStyle?.grid else {

@@ -1734,6 +1734,19 @@ final class Renderer: NSObject, MTKViewDelegate {
         return (placed, moved)
     }
 
+    /// The floating cut's outline where it now lies (canvas pixels), for
+    /// the shade round it; nil for a pasted image or no piece.
+    func pieceOutline() -> [SIMD2<Float>]? {
+        guard let p = piece, p.ready, case .lift(let outline) = p.source else { return nil }
+        let pose = p.pose
+        let c = cos(pose.rotation) * pose.scale, s = sin(pose.rotation) * pose.scale
+        let middle = SIMD2<Float>(Float(p.origin.x), Float(p.origin.y)) + p.size * 0.5
+        return outline.map { q in
+            let d = q - middle
+            return pose.center + SIMD2<Float>(c * d.x - s * d.y, s * d.x + c * d.y)
+        }
+    }
+
     /// The floating piece's corners in view points, clockwise from its top
     /// left (as it was before turning).
     func pieceCorners(scale: CGFloat) -> [CGPoint]? {
