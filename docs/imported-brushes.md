@@ -125,7 +125,8 @@ rule gives.
 
 The sheet (from `tip_test`, with shapes and grains it makes itself): a round
 tip; a bar shape following the stroke; grain lying on the paper; grain dragged
-with the tip; the stand-in grain; size and opacity from pressure.
+with the tip; the stand-in grain; size and opacity from pressure, in a glaze.
+(Not glazed, dabs that crowd run up to full, as in Procreate.)
 
 Not read: the brush's own size (the app's six sizes are used), wet mix
 (dilution, charge, attack, pull, grade), burnt edges, dual brushes, tapers,

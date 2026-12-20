@@ -4484,6 +4484,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         p.grainScale = 1
         p.grainSize = SIMD2<Float>(1, 1)
         p.shapeSize = SIMD2<Float>(1, 1)
+        p.grainBlend = 1
+        p.flow = 1
+        p.alphaThreshold = -1
         var shape: MTLTexture?, grain: MTLTexture?
         if t.kind == .imported, let tip = t.tip {
             let tex = textures(forTip: tip.id)

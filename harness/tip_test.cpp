@@ -519,6 +519,9 @@ void sheet(const std::string& dir)
     e.tipParams.sizePressure = 1;
     e.tipParams.minSize = 0.1f;
     e.tipParams.opacityPressure = 0.7f;
+    // A glaze (Procreate's Light Glaze), so its dabs' opacity shows: an
+    // ordinary stroke runs up to full where its dabs crowd.
+    e.tipParams.maxTransfer = 1;
     e.U.tool.color = f4(0.05f, 0.12f, 0.5f, 1.0f);
     e.tip(wave(340, 620, 220, 12));
     save(e, dir, "imported");
