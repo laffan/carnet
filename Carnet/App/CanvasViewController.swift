@@ -1682,7 +1682,13 @@ final class CanvasViewController: UIViewController {
             // paper under it), from its top, but never so low that the
             // handle goes off the bottom.
             let content = sidebar.bounds.height
-            want = clampedSidebarOffset(areaTop + max(0, (area.layoutFrame.height - content) / 2))
+            var y = areaTop + max(0, (area.layoutFrame.height - content) / 2)
+            // High enough to show an imported brush's settings, which are
+            // the lowest (off the bottom of a small iPad held sideways).
+            if toolTray.isDescendant(of: importedPanel) {
+                y = min(y, area.layoutFrame.maxY - sidebarClip.frame.minY - importedPanel.frame.maxY)
+            }
+            want = clampedSidebarOffset(y)
         }
         if abs(top.constant - want) > 0.5 { top.constant = want }
     }
