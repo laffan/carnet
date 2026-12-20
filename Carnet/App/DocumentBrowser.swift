@@ -1376,13 +1376,13 @@ enum NotebookCover {
 }
 
 /// Decorate: a notebook's cover, closed, to paint on in oils, with the oil
-/// brush's settings at the left (Size, Paint, Density and the Solvent) and
+/// brush's settings at the left (Size, Paint, Density and Erase) and
 /// the colour across the top, as on the canvas. The face of the cover is a
 /// canvas of its own over the leather, as many pixels across as half a
 /// page of the notebook (the closed cover is the size of one folded page),
 /// so a brush is the size on it it is on a page; the band lies over it.
-/// A double tap on the Pencil turns to the Solvent and back, as on the
-/// canvas. Clear wipes the paint; Export shares the paint alone (a
+/// A double tap on the Pencil inverts the brush (the same brush erases)
+/// and back, as on the canvas. Clear wipes the paint; Export shares the paint alone (a
 /// transparent PNG). Done keeps the paint (a transparent picture, and its
 /// strokes so it can be carried on later); Cancel leaves the cover as it was.
 final class CoverDecoratorViewController: UIViewController, UIPencilInteractionDelegate {
@@ -1524,9 +1524,9 @@ final class CoverDecoratorViewController: UIViewController, UIPencilInteractionD
             scrub.widthAnchor.constraint(equalToConstant: 64).isActive = true
             scrub.heightAnchor.constraint(equalToConstant: 48).isActive = true
         }
-        solventButton.setImage(UIImage(systemName: "drop.fill"), for: .normal)
-        solventButton.accessibilityLabel = "Solvent"
-        solventButton.accessibilityHint = "Lifts the paint off instead of laying it on."
+        solventButton.setImage(UIImage(systemName: "eraser"), for: .normal)
+        solventButton.accessibilityLabel = "Erase"
+        solventButton.accessibilityHint = "The same brush takes the paint off instead of laying it on."
         solventButton.addAction(UIAction { [weak self] _ in self?.toggleSolvent() }, for: .touchUpInside)
         solventButton.widthAnchor.constraint(equalToConstant: 64).isActive = true
         solventButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
@@ -1603,7 +1603,7 @@ final class CoverDecoratorViewController: UIViewController, UIPencilInteractionD
             // drawn under it (not shown at a print size, as a page is:
             // the cover as a whole is, see viewDidLayoutSubviews).
             r.show(.fit, scale: 1)
-            // A double tap on the Pencil turns to the Solvent and back.
+            // A double tap on the Pencil inverts the brush and back.
             let pencilTap = UIPencilInteraction()
             pencilTap.delegate = self
             c.addInteraction(pencilTap)
@@ -1707,7 +1707,8 @@ final class CoverDecoratorViewController: UIViewController, UIPencilInteractionD
 
     private func pushTool() {
         renderer?.tool = ToolState(kind: .oil, radius: oil.radius, load: oil.load, water: 0, presence: 0.5,
-                                   paintDensity: oil.density, color: Self.linear(oil.color), erase: solvent)
+                                   paintDensity: oil.density, color: Self.linear(oil.color), erase: solvent,
+                                   invert: solvent)
         onBrushChanged?(oil)
     }
 

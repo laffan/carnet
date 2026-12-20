@@ -36,16 +36,21 @@ public struct RecordedTool {
     /// Marker: a chisel nib; otherwise its nib sits square across the
     /// stroke.
     public var chisel: Bool
-    /// The other end of the tool (a double tap on the Pencil's barrel):
-    /// the pencil and ink brush erase, the oil brush carries solvent.
+    /// The other end of the tool (a double tap on the Pencil's barrel).
+    /// With `invert`, the tool as it is set takes away every kind of mark
+    /// (k_invert); without, as older versions recorded it: the pencil and
+    /// ink brush erase their own marks, the oil brush carries solvent.
     public var erase: Bool
+    /// An erase stroke of the inverted tool (see `erase`).
+    public var invert: Bool
     /// Pencil: its grade (PencilGrade.hardness, 0 = 8B ... 1 = 6H); nil for
     /// strokes older versions recorded, which redraw as the pencil was then.
     public var hardness: Float?
 
     public init(kind: ToolKind, radius: Float, load: Float, water: Float, presence: Float,
                 paintDensity: Float = 0.5, color: SIMD3<Float>, seed: Float, shape: Float = 0,
-                soluble: Bool = false, erase: Bool = false, hardness: Float? = nil, chisel: Bool = false) {
+                soluble: Bool = false, erase: Bool = false, hardness: Float? = nil, chisel: Bool = false,
+                invert: Bool = false) {
         self.kind = kind
         self.radius = radius
         self.load = load
@@ -57,6 +62,7 @@ public struct RecordedTool {
         self.shape = shape
         self.soluble = soluble
         self.erase = erase
+        self.invert = erase && invert
         self.hardness = kind == .pencil ? hardness.map { min(max($0, 0), 1) } : nil
         self.chisel = kind == .marker && chisel
     }
@@ -1017,9 +1023,12 @@ extension StrokeDocument {
     // 15: copies turned, sized (by an amount) or tinted at random about
     // a pivot (a style's grid kind 4).
     // 16: marker strokes (tool kind 4; flag 8, its chisel nib).
+    // 17: the inverted tool's strokes (flag 16 with flag 2: the tool as it
+    // is set takes away every kind of mark; flag 2 alone is the old
+    // eraser or solvent).
     // A document with no tears is still written as version 5, so the
     // versions before tearing still open it.
-    private static let fileVersion: UInt32 = 16
+    private static let fileVersion: UInt32 = 17
 
     public enum FileError: Error { case notADocument, newerVersion, damaged }
 
@@ -1083,7 +1092,12 @@ extension StrokeDocument {
             if case .stroke(let s) = e { return s.tool.kind == .marker }
             return false
         }
-        let version: UInt32 = marked ? 16 : jittered ? 15 : stamped ? 13 : graded ? 12 : faded ? 11 : shaped ? 10 : wet || overlapping ? 9 : styled ? 8 : torn ? 7 : 5
+        // Inverted strokes, which versions before 17 would draw as the old erasers.
+        let inverted = events.contains { e in
+            if case .stroke(let s) = e { return s.tool.invert }
+            return false
+        }
+        let version: UInt32 = inverted ? 17 : marked ? 16 : jittered ? 15 : stamped ? 13 : graded ? 12 : faded ? 11 : shaped ? 10 : wet || overlapping ? 9 : styled ? 8 : torn ? 7 : 5
         func writeSurface(_ k: Int) {
             w.i32(Int32(truncatingIfNeeded: k))
             if version >= 11 { w.u8(UInt8(truncatingIfNeeded: (k >> 32) & 0xFF)) }
@@ -1110,7 +1124,8 @@ extension StrokeDocument {
                 w.u8(UInt8(t.kind.rawValue))
                 for v in [t.radius, t.load, t.water, t.presence, t.hardness ?? t.paintDensity,
                           t.color.x, t.color.y, t.color.z, t.seed, t.shape] { w.f32(v) }
-                w.u8((t.soluble ? 1 : 0) | (t.erase ? 2 : 0) | (t.hardness != nil ? 4 : 0) | (t.chisel ? 8 : 0))
+                w.u8((t.soluble ? 1 : 0) | (t.erase ? 2 : 0) | (t.hardness != nil ? 4 : 0) | (t.chisel ? 8 : 0)
+                     | (t.invert ? 16 : 0))
                 if let r = s.resume { w.u8(1); w.f32(r.reservoir); w.f32(r.travel) } else { w.u8(0) }
                 w.u32(UInt32(s.samples.count))
                 for p in s.samples {
@@ -1217,7 +1232,8 @@ extension StrokeDocument {
                 let tool = RecordedTool(kind: kind, radius: v[0], load: v[1], water: v[2], presence: v[3],
                                         paintDensity: graded ? 0.5 : v[4], color: SIMD3(v[5], v[6], v[7]),
                                         seed: v[8], shape: v[9], soluble: flags & 1 != 0, erase: flags & 2 != 0,
-                                        hardness: graded ? v[4] : nil, chisel: flags & 8 != 0)
+                                        hardness: graded ? v[4] : nil, chisel: flags & 8 != 0,
+                                        invert: flags & 16 != 0)
                 var resume: StrokeResume?
                 if try r.u8() != 0 { resume = StrokeResume(reservoir: try r.f32(), travel: try r.f32()) }
                 let n = Int(try r.u32())
