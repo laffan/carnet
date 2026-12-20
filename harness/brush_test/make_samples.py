@@ -42,11 +42,15 @@ def main(out):
         z.writestr("Grain.png", b"GRAIN" * 200)
         z.writestr("QuickLook/Thumbnail.png", b"THUMB")
         z.writestr("Sub01/Brush.archive", archive("Second", {"plotSpacing": 0.5}))
+        # The brush as its maker left it, beside it as it is now.
+        z.writestr("Reset/Brush.archive", archive("As made", {"plotSpacing": 0.3}))
+        z.writestr("Reset/Shape.png", b"RESET")
     with zipfile.ZipFile(out + "/sample.brushset", "w", zipfile.ZIP_STORED) as z:
         z.writestr("brushset.plist", plistlib.dumps({"name": "Set", "brushes": ["A", "B"]}))
         z.writestr("A/Brush.archive", archive("First", {"plotSpacing": 0.01, "bundledGrainPath": "Procreate_Library/X.png"}))
         z.writestr("B/Brush.archive", archive("Second", {"plotSpacing": 0.04}))
         z.writestr("B/Shape.png", b"B-SHAPE")
+        z.writestr("B/Reset/Brush.archive", archive("Second as made", {"plotSpacing": 0.3}))
     with open(out + "/damaged.brush", "wb") as f:
         data = open(out + "/sample.brush", "rb").read()
         f.write(data[: len(data) // 2])

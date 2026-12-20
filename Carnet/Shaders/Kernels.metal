@@ -232,14 +232,21 @@ static float tipDabCover(float2 x, CarnetDab d, constant CarnetUniforms& U, cons
                          texture2d<float, access::sample> shape, texture2d<float, access::sample> grain,
                          thread carnet::TipFrame& f)
 {
-    constexpr sampler inside(filter::linear, address::clamp_to_zero);
-    constexpr sampler tiled(filter::linear, address::repeat);
+    // Clamped to its edge, not to zero: an inverted shape's zero is paint.
+    constexpr sampler inside(filter::linear, mip_filter::linear, address::clamp_to_edge);
+    constexpr sampler tiled(filter::linear, mip_filter::linear, address::repeat);
     CarnetTipParams tp = P;
+    // Most of a tile is past any one dab: left before the tip's turn is
+    // worked out.
+    float2 rel = x - d.pos;
+    float reach = carnet::tipReach(U.tool, tp);
+    if (dot(rel, rel) > reach * reach) return 0.0f;
     f = carnet::tipFrame(d, U.tool, tp);
     float3 l = carnet::tipLocal(x, f, tp);
     if (l.z <= 0.0f) return 0.0f;
-    float s = tp.hasShape > 0.5f ? shape.sample(inside, l.xy).x : 1.0f;
-    float g = tp.hasGrain > 0.5f ? grain.sample(tiled, carnet::tipGrainUV(x, f, tp)).x : 0.5f;
+    float s = tp.hasShape > 0.5f ? shape.sample(inside, l.xy, level(carnet::tipShapeLevel(f, tp))).x : 1.0f;
+    float g = tp.hasGrain > 0.5f 
+        ? grain.sample(tiled, carnet::tipGrainUV(x, f, tp), level(carnet::tipGrainLevel(tp))).x : 0.5f;
     return carnet::tipCover(x, f, tp, s, g, U.surface.resScale);
 }
 

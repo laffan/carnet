@@ -4389,23 +4389,48 @@ final class Renderer: NSObject, MTKViewDelegate {
     private struct TipTextures {
         var shape: MTLTexture?
         var grain: MTLTexture?
+        /// The grain image's own width (TipImage.sourceWidth).
+        var grainSource = 1
     }
     private var tipTextures: [String: TipTextures] = [:]
 
     /// Forgets a brush's images (it was deleted or imported again).
     func forgetTip(_ id: String) { tipTextures[id] = nil }
 
+    /// Reads a brush's images now, so its first stroke does not wait for them.
+    func prepareTip(_ id: String) { _ = textures(forTip: id) }
+
     private func tipTexture(_ image: TipImage?) -> MTLTexture? {
         guard let im = image, im.width > 0, im.height > 0, im.pixels.count >= im.width * im.height else { return nil }
-        return im.pixels.withUnsafeBytes { b in
-            uploadedTexture(.r8Unorm, im.width, im.height, bytes: b.baseAddress!, bytesPerRow: im.width)
+        // With its mip levels: it is stamped far smaller than it is.
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: im.width, height: im.height,
+                                                         mipmapped: true)
+        d.usage = [.shaderRead]
+        #if os(macOS)
+        d.storageMode = .managed
+        #else
+        d.storageMode = .shared
+        #endif
+        guard let t = device.makeTexture(descriptor: d) else { return nil }
+        im.pixels.withUnsafeBytes { b in
+            t.replace(region: MTLRegionMake2D(0, 0, im.width, im.height), mipmapLevel: 0,
+                      withBytes: b.baseAddress!, bytesPerRow: im.width)
         }
+        // Committed before the buffer the stroke is being written to, so the
+        // levels are there when it runs.
+        if t.mipmapLevelCount > 1, let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: t)
+            blit.endEncoding()
+            cb.commit()
+        }
+        return t
     }
 
     private func textures(forTip id: String) -> TipTextures {
         if let t = tipTextures[id] { return t }
         let images = id.isEmpty ? nil : Self.tipImages?(id)
-        let t = TipTextures(shape: tipTexture(images?.shape), grain: tipTexture(images?.grain))
+        let t = TipTextures(shape: tipTexture(images?.shape), grain: tipTexture(images?.grain),
+                            grainSource: images?.grain?.sourceWidth ?? 1)
         tipTextures[id] = t
         return t
     }
@@ -4418,6 +4443,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         p.roundness = 1
         p.grainScale = 1
         p.grainSize = SIMD2<Float>(1, 1)
+        p.shapeSize = SIMD2<Float>(1, 1)
         var shape: MTLTexture?, grain: MTLTexture?
         if t.kind == .imported, let tip = t.tip {
             let tex = textures(forTip: tip.id)
@@ -4425,7 +4451,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             grain = tip.hasGrain ? tex.grain : nil
             p.sizePressure = tip.sizePressure
             p.minSize = 0
-            p.opacity = tip.opacity
+            // The load is the brush's Opacity control.
+            p.opacity = tip.opacity * min(max(t.load, 0), 1)
             p.opacityPressure = tip.opacityPressure
             p.rotation = tip.rotation
             p.angle = tip.angle
@@ -4436,13 +4463,18 @@ final class Renderer: NSObject, MTKViewDelegate {
             p.hasShape = shape != nil ? 1 : 0
             p.hardness = tip.hardness
             p.grainDepth = tip.grainDepth
-            // Grain pixels follow the strokes' scale, as the tip's size does.
-            p.grainScale = tip.grainScale * t.resScale
             p.grainMovement = tip.grainMovement
             p.grainInvert = tip.grainInvert ? 1 : 0
             p.hasGrain = grain != nil ? 1 : 0
             p.roundness = tip.roundness
-            if let g = grain { p.grainSize = SIMD2<Float>(Float(g.width), Float(g.height)) }
+            if let s = shape { p.shapeSize = SIMD2<Float>(Float(s.width), Float(s.height)) }
+            if let g = grain {
+                p.grainSize = SIMD2<Float>(Float(g.width), Float(g.height))
+                // Grain pixels follow the strokes' scale, as the tip's size
+                // does; an image made smaller to be kept, its own pixels.
+                p.grainScale = tip.grainPixel(radius: t.radius, width: tex.grainSource) * t.resScale
+                    * Float(tex.grainSource) / Float(g.width)
+            }
         }
         enc.setBytes(&p, length: MemoryLayout<CarnetTipParams>.stride, index: Int(BUF_TIP))
         enc.setTexture(shape ?? untorn, index: Int(TEX_TIP_SHAPE))

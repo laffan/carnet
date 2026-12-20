@@ -294,3 +294,36 @@ not copy whole files. Differences to watch:
 - **Harness.** Allscreen's harness files have the same names (`engine.h`,
   `engine.cpp`, `Makefile`, `style_test`). `make projectfiles` is an extra
   test there, and `docs/ENGINE.md` is where the engine notes live.
+
+## State on 2026-12-20, and what real brushes showed
+
+This section corrects the guesses above where they differ. Measured on 630
+`.brush` files and Procreate's own brush library images (neither is in this
+repository; never commit or bundle them).
+
+- **Names to files:** 862 of 863 shape/grain names are exact paths relative to
+  the library folder (`Procreate_Library/X.png`, or a bare name at its top).
+  `Dry-Acrylic-Wash` has no extension (the file is a .jpg). Three `Wilsonia_*`
+  names are in two folders with different contents, so the folder decides.
+- **Polarity:** white is paint for shapes and grains; the invert flags flip it.
+  Subtract (`grainBlendMode` 7) grains came out reversed. Alpha hardly matters.
+- **Movement was backwards above:** `textureApplication` 1 is Texturized (grain
+  still on the paper); 0 is Moving, where `textureMovement` 1 is paper-still.
+- **Grain scale:** Texturized is textureScale/√2 px per grain px. Moving is
+  a tile of 256√2·textureScale px × (tip diameter/264)^(1−textureZoom).
+  Fitted to the previews; Moving with movement 0 is not explained.
+- **`Reset/`** in a file is its author's reset point, not another brush.
+- **Procreate's own UTIs are not known.** Info.plist declares ours, by
+  extension; the share sheet may need Procreate's identifiers added.
+
+Done in Carnet: engine, reader, brush library, Imported panel, opacity, file
+opening. Both the device and the simulator build.
+
+Open:
+- Opening a .brush in the simulator imports and saves it, but the "Importing"
+  card stays up at "Copying the file 0%". Cause not found.
+- The panel, its menu, the pickers, Add Procreate Library and a stroke have not
+  been tried in the running app. `make tips` draws strokes with the real
+  renderer; Platypus comes out paler and more broken up than its preview.
+- README section, `swiftstubs` additions, and the whole Allscreen port.
+- `harness/metal_check` trapped ("undo B failed to preserve A") before this work.

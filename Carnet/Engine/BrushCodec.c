@@ -354,6 +354,21 @@ static int is_sub(const uint8_t *name, size_t len)
     return 1;
 }
 
+// Whether the Brush.archive in folder `prefix` ("" or ending in a slash)
+// is a brush's reset point: the brush as its maker left it, kept whole in
+// a folder named Reset beside the brush as it is now.
+static int is_reset(const zip_dir *z, const char *prefix)
+{
+    const char *folder = "Reset/";
+    size_t len = strlen(prefix), fl = strlen(folder);
+    if (len < fl || strcmp(prefix + len - fl, folder) != 0) return 0;
+    if (len > fl && prefix[len - fl - 1] != '/') return 0;
+    char above[512];
+    memcpy(above, prefix, len - fl);
+    above[len - fl] = 0;
+    return zip_find(z, above, "Brush.archive") != NULL;
+}
+
 int brush_read_all(const uint8_t *data, size_t n, brush_file **out)
 {
     *out = NULL;
@@ -373,6 +388,7 @@ int brush_read_all(const uint8_t *data, size_t n, brush_file **out)
         char prefix[512];
         memcpy(prefix, e->name, pl);
         prefix[pl] = 0;
+        if (is_reset(&z, prefix)) continue;
         size_t len;
         uint8_t *bytes = zip_read(&z, e, &len);
         if (!bytes) continue;

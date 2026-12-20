@@ -6,6 +6,9 @@
 #                  cross-check with ImageMagick when it is installed
 #   make brush     Procreate brush reader: sample and damaged files
 #                  (BRUSHES=a.brush prints what it reads from your own)
+#   make library   the imported brushes' library, on a Mac (LIBRARY=folder of
+#                  Procreate's images, BRUSHES=a.brush: checks your own)
+#   make tips      your own brushes drawn by the iPad's renderer, on a Mac
 #   make pencil    a test sheet of the pencil's grades (build/out)
 #   make stamp     a test sheet of rubber stamp prints (build/out)
 #   make run       build everything, render all scenarios on all surfaces
@@ -22,7 +25,7 @@ BUILD    := build
 SCENARIOS := ink wash pencil oil mixed interact blend
 SURFACES  := 0 1 2
 
-.PHONY: all check test run clean psd brush pencil stamp
+.PHONY: all check test run clean psd brush library tips pencil stamp
 
 all: $(BUILD)/run $(BUILD)/strokegen
 
@@ -113,6 +116,37 @@ $(BUILD)/brush_test: brush_test/main.c $(BRUSH_SRC) | $(BUILD)
 brush: $(BUILD)/brush_test
 	python3 -I brush_test/make_samples.py $(BUILD)
 	$(BUILD)/brush_test $(BUILD) $(BRUSHES)
+
+# The imported brushes' library (Mac only: ImageIO reads the images).
+# LIBRARY=path/to/Procreate's images BRUSHES=a.brush also checks that your
+# own brushes find the images they name; both are only read.
+LIBRARY_TEST_SRC := ../Carnet/App/ImportedBrushes.swift ../Carnet/Engine/BrushTip.swift
+
+$(BUILD)/library_test: library_test/main.swift $(LIBRARY_TEST_SRC) $(BRUSH_SRC) | $(BUILD)
+	clang -O2 -c ../Carnet/Engine/BrushCodec.c -o $(BUILD)/BrushCodec.o
+	$(SWIFTC) -O -import-objc-header ../Carnet/Engine/BrushCodec.h $(LIBRARY_TEST_SRC) library_test/main.swift \
+	    $(BUILD)/BrushCodec.o -lz -o $@
+
+library: $(BUILD)/library_test
+	python3 -I brush_test/make_samples.py $(BUILD)
+	LIBRARY="$(LIBRARY)" $(BUILD)/library_test $(BUILD) $(BRUSHES)
+
+# Your own brushes drawn by the iPad's renderer, under Procreate's previews
+# of them (a Mac with Metal): build/tips/*.png.
+#   make tips LIBRARY=path/to/Procreate's images BRUSHES=a.brush
+METAL_ENGINE := $(wildcard ../Carnet/Engine/*.swift)
+
+$(BUILD)/tip_preview: tip_preview/main.swift ../Carnet/App/ImportedBrushes.swift $(METAL_ENGINE) $(BRUSH_SRC) | $(BUILD)
+	clang -O2 -c ../Carnet/Engine/BrushCodec.c -o $(BUILD)/BrushCodec.o
+	xcrun -sdk macosx swiftc -O -suppress-warnings -import-objc-header ../Carnet/Engine/Carnet-Bridging-Header.h \
+	    $(METAL_ENGINE) ../Carnet/App/ImportedBrushes.swift tip_preview/main.swift $(BUILD)/BrushCodec.o -lz -o $@
+
+$(BUILD)/default.metallib: $(wildcard $(SHADERS)/*) | $(BUILD)
+	xcrun -sdk macosx metal -c $(SHADERS)/Kernels.metal -o $(BUILD)/Kernels.air
+	xcrun -sdk macosx metallib $(BUILD)/Kernels.air -o $@
+
+tips: $(BUILD)/tip_preview $(BUILD)/default.metallib
+	$(BUILD)/tip_preview $(BUILD)/default.metallib "$(LIBRARY)" $(BUILD)/tips $(BRUSHES)
 
 psd: $(BUILD)/psd_test
 	$(BUILD)/psd_test

@@ -10,7 +10,8 @@ struct CarnetApp: App {
                 .ignoresSafeArea()
                 .statusBarHidden(true)
                 .persistentSystemOverlays(.hidden)
-                // A Photoshop file sent to Carnet (share sheet, Files).
+                // A Photoshop file or a Procreate brush sent to Carnet (share
+                // sheet, Files).
                 .onOpenURL { IncomingFiles.receive($0) }
         }
     }
@@ -72,7 +73,8 @@ enum IncomingFiles {
         NotificationCenter.default.post(name: arrived, object: nil)
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appendingPathComponent("Incoming", isDirectory: true)
-        let target = folder.appendingPathComponent(UUID().uuidString).appendingPathExtension("psd")
+        var target = folder.appendingPathComponent(UUID().uuidString)
+        if !item.ext.isEmpty { target.appendPathExtension(item.ext) }
         do {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
@@ -85,7 +87,7 @@ enum IncomingFiles {
         }
         // Kept open until the copy is done.
         let access = url.startAccessingSecurityScopedResource()
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [target] in
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             var last = Date.distantPast
             let failure = copy(url, to: target) { share in

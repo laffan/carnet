@@ -1,5 +1,5 @@
 // An imported brush (a Procreate brush file): the tip's shape stamped and
-// turned, its grain lying on the paper or rolling with the tip, pressure
+// turned, its grain lying on the paper or dragged along by the tip, pressure
 // on size and opacity, and the inverted brush, through the CPU mirror of
 // k_tip and k_invert. Writes a sheet of strokes to the directory given as
 // the first argument (PPM).
@@ -214,7 +214,7 @@ void grain()
         }
     check(lit + dark > n * 9 / 10, "grain on the paper: the stroke shows it as a stencil");
 
-    // Rolling with the tip, each dab's grain is in another place: the
+    // Dragged with the tip, each dab's grain is in another place: the
     // stroke streaks along its length instead.
     Engine m;
     setup(m, 200, 80, 18);
@@ -231,7 +231,7 @@ void grain()
         for (int x = 60; x < 140; ++x) { lo = std::min(lo, density(m, x, y)); hi = std::max(hi, density(m, x, y)); }
         rowVar = std::max(rowVar, hi - lo);
     }
-    check(rowVar < 0.05f, "grain rolling with the tip: even along the stroke (streaks)");
+    check(rowVar < 0.05f, "grain dragged with the tip: even along the stroke (streaks)");
 
     // Depth: half the grain's dark lets half the paint through.
     Engine d;
@@ -275,8 +275,48 @@ void inverted()
     check(std::abs(density(e, 40, 40) - before) < 1e-3f, "and leaves what it did not cross");
 }
 
+// Images far larger than they are drawn, as Procreate's are (a 1024 px
+// shape stamped 24 px across, a grain at a quarter its size).
+void largeImages()
+{
+    // Inverted (dark on white, as Platypus's is): its white edge paints
+    // nothing, so no square shows round the bar.
+    Engine e;
+    setup(e, 200, 80, 12);
+    e.tipShape.init(1024, 1024);
+    for (int y = 0; y < 1024; ++y)
+        for (int x = 0; x < 1024; ++x)
+            e.tipShape.write(float4(std::abs(y - 512) < 128 && std::abs(x - 512) < 400 ? 0.0f : 1.0f), x, y);
+    e.tipParams.hasShape = 1;
+    e.tipParams.shapeInvert = 1;
+    e.tip(stroke(f2(40, 40), f2(160, 40), 1.0f, full));
+    check(density(e, 100, 40) > 0.5f, "a large inverted shape paints its dark");
+    float rim = 0;
+    for (int y = 0; y < 80; ++y)
+        if (std::abs(y - 40) > 6) rim = std::max(rim, density(e, 100, y));
+    check(rim == 0.0f, "and leaves no outline of its square");
+
+    // Single-pixel checks drawn at a quarter size average to their mean:
+    // an even tone, not the moire of picking one pixel in four.
+    Engine g;
+    setup(g, 200, 80, 18);
+    g.tipGrain = checker(512, 1);
+    g.tipParams.hasGrain = 1;
+    g.tipParams.grainDepth = 1;
+    g.tipParams.grainSize = f2(512, 512);
+    g.tipParams.grainScale = 0.23f;
+    g.tip(stroke(f2(20, 40), f2(180, 40), 1.0f, full));
+    float lo = 1e9f, hi = 0;
+    for (int y = 34; y < 46; ++y)
+        for (int x = 60; x < 140; ++x) { lo = std::min(lo, density(g, x, y)); hi = std::max(hi, density(g, x, y)); }
+    float half = markerStain(g.U.tool.color.xyz, 0.5f).x;
+    std::printf("     fine grain drawn small: %.3f to %.3f, half cover %.3f\n", lo, hi, half);
+    check(hi - lo < 0.1f * half && std::abs(0.5f * (lo + hi) - half) < 0.1f * half,
+          "a fine grain drawn small is an even tone");
+}
+
 // The sheet: a round tip; a turning bar; grain on the paper; grain
-// rolling; the stand-in grain; pressure on size and opacity.
+// dragged; the stand-in grain; pressure on size and opacity.
 void sheet(const std::string& dir)
 {
     if (dir.empty()) return;
@@ -339,6 +379,7 @@ int main(int argc, char** argv)
     shapeTurns();
     grain();
     inverted();
+    largeImages();
     sheet(dir);
     if (failures) std::printf("%d failed\n", failures);
     return failures ? 1 : 0;

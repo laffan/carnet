@@ -203,12 +203,14 @@ final class ScrubControl: UIControl {
 /// settings saved with other sizes take the nearest.
 enum BrushSize {
     /// Each size's width (px across) for a tool: the brushes 20 to 150,
-    /// the pencil 4 to 25, the marker 8 to 60 (a fine poster marker's 1.5 mm
+    /// the pencil 4 to 25, an imported brush 8 to 150 (some are pens, some
+    /// are broad), the marker 8 to 60 (a fine poster marker's 1.5 mm
     /// to a broad one's 10 mm), each step about half again the last.
     static func diameters(_ kind: ToolKind) -> [Float] {
         switch kind {
         case .pencil: return [4, 6, 8, 12, 17, 25]
         case .marker: return [8, 12, 18, 27, 40, 60]
+        case .imported: return [8, 14, 25, 45, 80, 150]
         default: return [20, 30, 45, 67, 100, 150]
         }
     }
@@ -243,6 +245,8 @@ struct ToolSettings: Codable, Equatable {
     /// The sidebar's buttons top to bottom ("move", "zoom", "cut", "tool.<raw>");
     /// nil in settings saved before the tools could be put in order.
     var order: [String]? = nil
+    /// The imported brush in hand (ImportedBrushes), nil for none.
+    var importedBrush: String? = nil
 
     static func load() -> ToolSettings? {
         guard let url = ToolPreset.settingsFile("ToolSettings.json"), let data = try? Data(contentsOf: url) else {
@@ -353,7 +357,7 @@ extension ToolPreset {
         case .marker:
             return "\(size) · Age \(pc(1 - load))" + ((chisel ?? false) ? " · Chisel" : "")
         case .imported:
-            // Not saved as presets yet (docs/imported-brushes.md).
+            // Not saved as presets (they can't say which brush).
             return "\(size) · Opacity \(pc(load))"
         }
     }
@@ -1338,7 +1342,7 @@ enum ToolArt {
         case .oil: word = "oil"
         case .sponge: word = "sponge"
         case .marker: word = "marker"
-        // No picture yet (docs/imported-brushes.md): UIImage(named:) finds none.
+        // No picture (its menu shows Procreate's): UIImage(named:) finds none.
         case .imported: word = "imported"
         }
         return "tool-\(word)-\(index)"

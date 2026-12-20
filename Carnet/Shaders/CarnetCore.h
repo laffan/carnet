@@ -2580,7 +2580,7 @@ SPL_INLINE float paintCoverAt(float4 surf, float4 oil)
 // stamps the brush's shape image, sized by pressure and turned with the
 // stroke, the Pencil's lean or at random as the brush is set, and its
 // grain image lets the paint through where it is light, either lying on
-// the paper (Texturized) or rolling with the tip (Moving). Its ink goes
+// the paper or dragged along with the tip, which smears it. Its ink goes
 // into the stain already dry, as the marker's does: where the stroke
 // crosses itself or other ink it keeps the denser of the two (k_tip), so
 // a stroke never builds past its opacity. Procreate's wet mixing, wet and
@@ -2602,6 +2602,14 @@ struct TipFrame {
 SPL_INLINE uint tipHash(CarnetDab d)
 {
     return hashU(uint(d.seed * 65535.0f) ^ hashU(uint(max(d.travel, 0.0f) * 16.0f) + 0x71U));
+}
+
+// How far from a dab's centre (canvas px) its tip can reach: its square at
+// full size, turned any way and strewn across the stroke (BrushTip.reach,
+// less its margin). Past it there is nothing to work out.
+SPL_INLINE float tipReach(CarnetToolParams T, CarnetTipParams P)
+{
+    return max(T.radius, 0.5f) * (1.4143f + 2.0f * max(P.jitter, 0.0f));
 }
 
 SPL_INLINE TipFrame tipFrame(CarnetDab d, CarnetToolParams T, CarnetTipParams P)
@@ -2646,6 +2654,20 @@ SPL_INLINE float2 tipGrainUV(float2 x, TipFrame f, CarnetTipParams P)
     float2 g = x - saturate(P.grainMovement) * f.c;
     float2 tile = max(P.grainSize, f2(1.0f, 1.0f)) * max(P.grainScale, 0.01f);
     return f2(g.x / tile.x, g.y / tile.y);
+}
+
+// The mip levels to sample the images at, so that an image much larger
+// than it is drawn (they run to 2048 px, stamped a few dozen across) is
+// averaged down rather than picked at: a canvas pixel to a texel.
+SPL_INLINE float tipShapeLevel(TipFrame f, CarnetTipParams P)
+{
+    float across = max(max(P.shapeSize.x, P.shapeSize.y), 1.0f);
+    return max(log2(across / max(2.0f * f.r, 1.0f)), 0.0f);
+}
+
+SPL_INLINE float tipGrainLevel(CarnetTipParams P)
+{
+    return max(-log2(max(P.grainScale, 0.01f)), 0.0f);
 }
 
 // The stand-in grain (no image): paper-scale specks, about half light and

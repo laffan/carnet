@@ -33,16 +33,30 @@ float4 Tex4::sample(float2 uv) const
     return lerp(a, b, f.y);
 }
 
-float4 Tex4::sampleZero(float2 uv) const
+Tex4 Tex4::halved() const
 {
-    float2 t = uv * f2(float(w), float(h)) - 0.5f;
-    float2 f0 = floor(t);
-    float2 f = t - f0;
-    int x0 = int(f0.x), y0 = int(f0.y);
-    auto at = [&](int x, int y) { return x < 0 || y < 0 || x >= w || y >= h ? float4(0.0f) : read(x, y); };
-    float4 a = lerp(at(x0, y0), at(x0 + 1, y0), f.x);
-    float4 b = lerp(at(x0, y0 + 1), at(x0 + 1, y0 + 1), f.x);
-    return lerp(a, b, f.y);
+    Tex4 o;
+    o.init(std::max(w / 2, 1), std::max(h / 2, 1));
+    for (int y = 0; y < o.h; ++y)
+        for (int x = 0; x < o.w; ++x) {
+            int x0 = x * w / o.w, x1 = std::max((x + 1) * w / o.w, x0 + 1);
+            int y0 = y * h / o.h, y1 = std::max((y + 1) * h / o.h, y0 + 1);
+            float4 sum(0.0f);
+            for (int b = y0; b < y1; ++b)
+                for (int a = x0; a < x1; ++a) sum += read(a, b);
+            o.write(sum / float((x1 - x0) * (y1 - y0)), x, y);
+        }
+    return o;
+}
+
+// A sampler with mip_filter::linear at `level`.
+static float4 sampleLevel(const std::vector<Tex4>& mips, float2 uv, float level, bool repeat)
+{
+    float l = std::min(std::max(level, 0.0f), float(mips.size() - 1));
+    int i = int(l);
+    auto at = [&](int k) { return repeat ? mips[size_t(k)].sampleRepeat(uv) : mips[size_t(k)].sample(uv); };
+    float f = l - float(i);
+    return f > 0.0f ? lerp(at(i), at(i + 1), f) : at(i);
 }
 
 float4 Tex4::sampleRepeat(float2 uv) const
@@ -196,26 +210,38 @@ void Engine::marker(const std::vector<CarnetDab>& dabs)
 }
 
 // k_tip
-float Engine::tipReach() const
+float Engine::tipDabReach() const { return tipReach(U.tool, tipParams) + 2.0f; }
+
+void Engine::makeTipMips()
 {
-    // The tip's square at full size, turned, and strewn across the stroke.
-    return std::max(U.tool.radius, 0.5f) * (1.4143f + 2.0f * std::max(tipParams.jitter, 0.0f)) + 2.0f;
+    auto make = [](const Tex4& t, std::vector<Tex4>& mips) {
+        mips.assign(1, t);
+        while (mips.back().w > 1 || mips.back().h > 1) mips.push_back(mips.back().halved());
+    };
+    make(tipShape, tipShapeMips);
+    make(tipGrain, tipGrainMips);
+    tipParams.shapeSize = f2(float(tipShape.w), float(tipShape.h));
 }
 
 float Engine::tipDabCover(float2 x, const CarnetDab& d, TipFrame& f) const
 {
+    float2 rel = x - d.pos;
+    float reach = tipReach(U.tool, tipParams);
+    if (dot(rel, rel) > reach * reach) return 0.0f;
     f = tipFrame(d, U.tool, tipParams);
     float3 l = tipLocal(x, f, tipParams);
     if (l.z <= 0.0f) return 0.0f;
-    float s = tipParams.hasShape > 0.5f ? tipShape.sampleZero(f2(l.x, l.y)).x : 1.0f;
-    float g = tipParams.hasGrain > 0.5f ? tipGrain.sampleRepeat(tipGrainUV(x, f, tipParams)).x : 0.5f;
+    float s = tipParams.hasShape > 0.5f ? sampleLevel(tipShapeMips, f2(l.x, l.y), tipShapeLevel(f, tipParams), false).x : 1.0f;
+    float g = tipParams.hasGrain > 0.5f 
+        ? sampleLevel(tipGrainMips, tipGrainUV(x, f, tipParams), tipGrainLevel(tipParams), true).x : 0.5f;
     return tipCover(x, f, tipParams, s, g, U.surface.resScale);
 }
 
 void Engine::tip(const std::vector<CarnetDab>& dabs)
 {
     if (dabs.empty()) return;
-    float reach = tipReach();
+    makeTipMips();
+    float reach = tipDabReach();
     Rect r = dabRect(dabs, reach);
     #pragma omp parallel for schedule(dynamic, 4)
     for (int y = r.y0; y < r.y1; ++y) {
@@ -244,7 +270,7 @@ void Engine::pencil(const std::vector<CarnetDab>& dabs)
     // As CanvasTiles.contact: a graded lead is wider under pressure, its
     // edge wanders and soft leads drop crumbs past it.
     float reach = pencilGraded(U.tool) && U.tool.erase <= 0.5f
-        ? U.tool.radius * 1.22f * (5.05f * (1.0f + PENCIL_EDGE_WANDER) * sqrt(PENCIL_CRUMB_Q)) + 3.0f
+        ? U.tool.radius * 1.22f * (5.05f * (1.0f + PENCIL_EDGE_WANDER) * std::sqrt(PENCIL_CRUMB_Q)) + 3.0f
         : U.tool.radius * 5.05f + 2.0f;
     Rect r = dabRect(dabs, reach);
     #pragma omp parallel for schedule(dynamic, 4)
@@ -780,7 +806,7 @@ void Engine::invert(const std::vector<CarnetDab>& dabs)
         reach = std::max(R, 0.6f) * (1.25f + 0.35f * std::sqrt(std::min(maxHeld, MARKER_BLEED_TIME))) * 1.15f + maxDs + 3.0f;
         break;
     }
-    case CARNET_TOOL_IMPORTED: reach = tipReach(); break;
+    case CARNET_TOOL_IMPORTED: makeTipMips(); reach = tipDabReach(); break;
     default: reach = R + 2.0f; break;
     }
     Rect r = dabRect(dabs, reach);
@@ -946,7 +972,7 @@ void Engine::brushDab(const CarnetDab& dab, int mode, double now)
         for (int xx = r.x0; xx < r.x1; ++xx) {
             float2 x = f2(float(xx) + 0.5f, float(y) + 0.5f);
             float2 uv = oilLocal(x, dab, R);
-            if (abs(uv.x) >= 1.0f || abs(uv.y) >= 1.0f) continue;
+            if (std::abs(uv.x) >= 1.0f || std::abs(uv.y) >= 1.0f) continue;
             OilSide brush = sampleBrush(brushA, uv);
             float4 pa = paper.read(xx, y);
             float4 sf = surf.read(xx, y);

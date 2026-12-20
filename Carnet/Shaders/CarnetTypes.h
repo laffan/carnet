@@ -420,15 +420,14 @@ typedef struct {
     float hardness;          // the round tip's edge, 0 soft .. 1 hard
     float grainDepth;        // 0: the grain shows not at all .. 1: fully
     float grainScale;        // canvas pixels per grain image pixel
-    float grainMovement;     // 0: the grain lies on the paper (Texturized) .. 1: it rolls with the tip
+    float grainMovement;     // 0: the grain lies on the paper .. 1: it is dragged along with the tip
     float grainInvert;       // 1: the grain image's dark lets the paint through
     float hasGrain;          // 0: no image: a stand-in grain from noise (when grainDepth > 0)
     float flipX;             // 1: the shape mirrored across
     float flipY;             // 1: the shape mirrored along
     float roundness;         // the tip squashed across, 1 = as drawn .. 0.05
     simd_float2 grainSize;   // grain image pixels
-    float tipPad0;
-    float tipPad1;
+    simd_float2 shapeSize;   // shape image pixels
 } CarnetTipParams;            // 96 bytes
 
 // ---------------------------------------------------------------------------

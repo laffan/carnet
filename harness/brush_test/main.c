@@ -58,7 +58,7 @@ int main(int argc, char **argv)
     uint8_t *d = load(path, &n);
     brush_file *list = NULL;
     int count = d ? brush_read_all(d, n, &list) : 0;
-    check(count == 1, "a .brush holds one brush (its dual's second is not another)");
+    check(count == 1, "a .brush holds one brush (nor its dual's second nor its reset point is another)");
     if (count == 1) {
         const brush_file *b = &list[0];
         const brush_value *name = find(b, "name");

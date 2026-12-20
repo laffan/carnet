@@ -66,13 +66,37 @@ do {
         "maxOpacity": .number(1), "shapeRotation": .number(0.0612289), "shapeAngle": .number(-1.57206),
         "shapeAzimuth": .flag(true), "shapeInverted": .flag(true), "grainDepth": .number(0.966519),
         "textureScale": .number(5.76), "textureMovement": .number(0.76), "textureInverted": .flag(false),
+        "textureApplication": .number(0), "textureZoom": .number(0.596795), "grainBlendMode": .number(8),
         "bundledShapePath": .text("Procreate_Library/Platypus_Shape.png"),
+        "bundledGrainPath": .text("Procreate_Library/Sandpiper_Grain.png"),
     ]
     let tip = BrushTip(id: "A1", settings: platypus, hasShape: false, hasGrain: false)
     check(tip.name == "Platypus", "the brush's name")
     check(abs(tip.spacing - 0.041) < 0.001, "spacing: the square root of plotSpacing (4.1%)")
     check(tip.azimuth && tip.shapeInvert && !tip.grainInvert, "its flags")
-    check(abs(tip.grainMovement - 0.76) < 1e-6 && abs(tip.grainScale - 0.72) < 1e-6, "its grain")
+    check(abs(tip.grainMovement - 0.24) < 1e-6 && abs(tip.grainDepth - 0.966519) < 1e-6,
+          "its grain: mostly rolling (Movement 76%), so dragged a little")
+    check(abs(tip.grainTile - 2085.3) < 0.1 && abs(tip.grainFollow - 0.403205) < 1e-5, "its size, and how it follows the tip's")
+    check(abs(tip.grainPixel(radius: 132, width: 2048) - 2085.3 / 2048) < 1e-3, "at a tip 264 across, its own size")
+    check(tip.grainPixel(radius: 33, width: 2048) < 0.6 * tip.grainPixel(radius: 132, width: 2048)
+          && tip.grainPixel(radius: 33, width: 1024) == 2 * tip.grainPixel(radius: 33, width: 2048),
+          "smaller with a smaller tip, and the same size whatever the image's pixels")
+    var still = platypus
+    still["textureApplication"] = .number(1)
+    still["textureMovement"] = .number(1)
+    let lying = BrushTip(id: "T", settings: still, hasShape: true, hasGrain: true)
+    check(lying.grainMovement == 0 && lying.grainTile == 0 && lying.grainFollow == 0,
+          "a Texturized grain lies on the paper, whatever its Movement")
+    check(abs(lying.grainPixel(radius: 5, width: 1024) - 5.76 / Float(2).squareRoot()) < 1e-5
+          && lying.grainPixel(radius: 5, width: 1024) == lying.grainPixel(radius: 90, width: 2048),
+          "its size by its pixels, whatever the tip's")
+    still["grainBlendMode"] = .number(7)
+    check(BrushTip(id: "S", settings: still, hasShape: true, hasGrain: true).grainInvert, "a subtracted grain is turned round")
+    var bare = platypus
+    bare["bundledGrainPath"] = nil
+    check(BrushTip(id: "N", settings: bare, hasShape: false, hasGrain: false).grainDepth == 0, "no grain named: none drawn")
+    bare["bundledGrainPath"] = .text("Brush-Preset-Blank.png")
+    check(BrushTip(id: "N", settings: bare, hasShape: false, hasGrain: false).grainDepth == 0, "nor for a blank one")
     check(!tip.hasShape && !tip.hasGrain, "no images in the file: the round tip and the stand-in")
     let odd = BrushTip(id: "B", settings: ["plotSpacing": .number(-3), "shapeRoundness": .number(9),
                                             "grainDepth": .number(.nan)], hasShape: true, hasGrain: true)
