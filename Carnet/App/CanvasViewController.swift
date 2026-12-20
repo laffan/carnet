@@ -3150,6 +3150,7 @@ final class CanvasViewController: UIViewController {
         let page = notebook != nil
         canvasLabel.text = "Now \(size.width) × \(size.height) px. A scale starts a new, blank canvas."
         if page {
+            canvasDiagram.centimetres = notebook?.centimetres == true
             canvasDiagram.dpi = notebook?.dpi
             canvasDiagram.canvas = size
         }
@@ -3533,26 +3534,27 @@ final class CanvasViewController: UIViewController {
                                             base: base) { [weak self] w, h in
             self?.canvasFits(width: w, height: h) ?? false
         }
-        sheet.onCreate = { [weak self] name, size, scale, dpi in
-            self?.create(notebook: notebook, name: name, size: size, scale: scale, dpi: dpi)
+        sheet.onCreate = { [weak self] name, size, scale, dpi, centimetres in
+            self?.create(notebook: notebook, name: name, size: size, scale: scale, dpi: dpi, centimetres: centimetres)
         }
         let nav = UINavigationController(rootViewController: sheet)
         nav.modalPresentationStyle = .formSheet
         present(nav, animated: true)
     }
 
-    private func create(notebook: Bool, name: String, size: SIMD2<Float>, scale: Float, dpi: Float?) {
+    private func create(notebook: Bool, name: String, size: SIMD2<Float>, scale: Float, dpi: Float?,
+                        centimetres: Bool) {
         guard let r = renderer, !opening else { return }
         hideBrowser()
         finishPlacing(apply: true)
         autosave(force: true)
         if notebook {
             let n = library.createNotebook(name: name.isEmpty ? library.nextName("Notebook") : name,
-                                           size: size, scale: scale, dpi: dpi)
+                                           size: size, scale: scale, dpi: dpi, centimetres: centimetres)
             addPage(to: n)
         } else {
             let doc = r.newDocument(scale: scale, name: name.isEmpty ? library.nextName() : name, size: size)
-            library.save(doc, dpi: dpi)
+            library.save(doc, dpi: dpi, centimetres: centimetres)
             afterLoad()
         }
     }
@@ -4037,7 +4039,7 @@ final class CanvasViewController: UIViewController {
         if asNew {
             autosave(force: true)
             // The region keeps its print size (its reference pixels are the page's).
-            library.save(cropped, dpi: library.dpi(of: doc.id))
+            library.save(cropped, dpi: library.dpi(of: doc.id), centimetres: library.entry(doc.id)?.centimetres == true)
         } else {
             replaceCurrentDocument(with: cropped)
         }
@@ -5779,6 +5781,9 @@ private final class CanvasDiagramView: UIView {
     var canvas = (width: 1, height: 1) { didSet { update() } }
     /// Dots per inch (nil: no print size, so pixels only).
     var dpi: Float? { didSet { update() } }
+    /// The print size is shown in centimetres rather than inches.
+    var centimetres = false { didSet { update() } }
+    private var unit: String { centimetres ? "cm" : "in" }
 
     private static let height: CGFloat = 220
 
@@ -5794,7 +5799,7 @@ private final class CanvasDiagramView: UIView {
 
     private func inches(_ px: Int) -> String? {
         guard let d = dpi, d > 0 else { return nil }
-        let v = Double(px) / Double(d)
+        let v = Double(px) / Double(d) * (centimetres ? 2.54 : 1)
         let t = v == v.rounded() ? "\(Int(v))" : String(format: "%.2f", v)
             .replacingOccurrences(of: "\\.?0+$", with: "", options: .regularExpression)
         return t
@@ -5803,11 +5808,11 @@ private final class CanvasDiagramView: UIView {
     private func size(_ w: Int, _ h: Int) -> (px: String, inch: String?) {
         let px = "\(w) × \(h) px"
         guard let iw = inches(w), let ih = inches(h) else { return (px, nil) }
-        return (px, "\(iw) × \(ih) in")
+        return (px, "\(iw) × \(ih) \(unit)")
     }
 
     private func length(_ px: Int) -> String {
-        inches(px).map { "\(px) px · \($0) in" } ?? "\(px) px"
+        inches(px).map { "\(px) px · \($0) \(unit)" } ?? "\(px) px"
     }
 
     private func update() {

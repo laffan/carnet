@@ -44,6 +44,8 @@ final class DocumentLibrary {
         /// Reference pixels per inch, for a scrap made to a print size
         /// (New > Print); nil for one made to the screen's size.
         var dpi: Float? = nil
+        /// Its print size was given in centimetres (nil: inches).
+        var centimetres: Bool? = nil
     }
 
     /// A notebook: pages of one size, in order.
@@ -63,6 +65,9 @@ final class DocumentLibrary {
         /// Print): its folded page is width / 2 / dpi by height / dpi
         /// inches. Nil for one made to the screen's size.
         var dpi: Float? = nil
+        /// Its print size was given in centimetres (nil: inches), and is
+        /// shown in them.
+        var centimetres: Bool? = nil
         /// When the cover was last decorated (nil: never).
         var cover: Date? = nil
         /// When the notebook was made (nil for notebooks made before this
@@ -228,9 +233,11 @@ final class DocumentLibrary {
     }
 
     /// A new notebook with no pages yet (the first is added at once).
-    func createNotebook(name: String, size: SIMD2<Float>, scale: Float, dpi: Float? = nil) -> Notebook {
+    func createNotebook(name: String, size: SIMD2<Float>, scale: Float, dpi: Float? = nil,
+                        centimetres: Bool = false) -> Notebook {
         let n = Notebook(id: UUID(), name: name, width: size.x, height: size.y, scale: scale, pages: [],
-                         currentPage: nil, modified: Date(), dpi: dpi, created: Date())
+                         currentPage: nil, modified: Date(), dpi: dpi, centimetres: centimetres ? true : nil,
+                         created: Date())
         writeNotebook(n)
         return n
     }
@@ -643,16 +650,18 @@ final class DocumentLibrary {
 
     /// Saves the document's strokes and details. Call on the main thread:
     /// the strokes are encoded now, written in the background.
-    /// Saves `doc`; `dpi` gives a new drawing its print size (a drawing
-    /// already listed keeps its own).
-    func save(_ doc: StrokeDocument, dpi: Float? = nil) {
+    /// Saves `doc`; `dpi` gives a new drawing its print size, and
+    /// `centimetres` the unit it was given in (a drawing already listed
+    /// keeps its own).
+    func save(_ doc: StrokeDocument, dpi: Float? = nil, centimetres: Bool = false) {
         let size = doc.canvasSize
         // A drawing already listed keeps the date it was first saved (none
         // for one saved before that was kept); a new one starts now.
         let listed = entries.first(where: { $0.id == doc.id })
         let created: Date? = listed.map { $0.created } ?? Date()
         let entry = Entry(id: doc.id, name: doc.name, width: size.width, height: size.height, modified: doc.modified,
-                          created: created, dpi: listed?.dpi ?? dpi)
+                          created: created, dpi: listed?.dpi ?? dpi,
+                          centimetres: listed.map { $0.centimetres } ?? (centimetres ? true : nil))
         let data = doc.encoded()
         if let i = entries.firstIndex(where: { $0.id == doc.id }) { entries.remove(at: i) }
         entries.insert(entry, at: 0)
