@@ -51,6 +51,8 @@ struct ToolState {
     /// Sponge: a pattern to keep (the seed of the stroke it came from);
     /// nil gives every press a new one.
     var keptSeed: Float?
+    /// An imported brush's tip (kind .imported).
+    var tip: BrushTip?
     /// Linear-light RGB.
     var color: SIMD3<Float>
     /// Canvas pixels per reference pixel, set when a stroke begins.
@@ -102,15 +104,26 @@ struct ToolState {
     var pencilReach: Float? { kind == .pencil && !erases ? hardness : nil }
 
     var brushConfig: BrushConfig {
-        BrushConfig(kind: kind, radius: canvasRadius, load: strokeLoad, seed: seed, resume: resume,
-                    neverDry: kind == .ink && (erases || StrokeEngine.inkNeverDries(load: load)))
+        var c = BrushConfig(kind: kind, radius: canvasRadius, load: strokeLoad, seed: seed, resume: resume,
+                            neverDry: kind == .ink && (erases || StrokeEngine.inkNeverDries(load: load)))
+        if kind == .imported, let tip {
+            c.tipSpacing = tip.spacing
+            c.tipSizePressure = tip.sizePressure
+            c.tipJitter = tip.jitter
+        }
+        return c
     }
+
+    /// How far an imported brush's dabs stray across the stroke (its
+    /// tiles' reach, CanvasTiles.contact).
+    var tipJitter: Float { kind == .imported ? tip?.jitter ?? 0 : 0 }
 
     var recorded: RecordedTool {
         RecordedTool(kind: kind, radius: radius, load: load, water: water, presence: presence,
                      paintDensity: paintDensity, color: color, seed: seed, shape: shape,
                      soluble: kind == .pencil && soluble, erase: erases,
-                     hardness: kind == .pencil ? hardness : nil, chisel: kind == .marker && chisel, invert: inverts)
+                     hardness: kind == .pencil ? hardness : nil, chisel: kind == .marker && chisel, invert: inverts,
+                     tip: kind == .imported ? tip : nil)
     }
 
     init(kind: ToolKind, radius: Float, load: Float, water: Float = 0, presence: Float = 0.5,
@@ -654,7 +667,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                      "k_inkFine", "k_inkCopy", "k_inkCoarse", "k_coarseCopy", "k_oilBrushLoad",
                      "k_oilBrush", "k_oilCanvas", "k_solvent", "k_dryAll", "k_composite", "k_shiftLayer",
                      "k_liftPiece", "k_pieceFromImage", "k_placePiece", "k_tear", "k_pieceRaster", "k_stamp",
-                     "k_marker", "k_invert"]
+                     "k_marker", "k_invert", "k_tip"]
         for n in names {
             guard let f = lib.makeFunction(name: n) else {
                 throw NSError(domain: "Carnet", code: 2,
@@ -3180,7 +3193,8 @@ final class Renderer: NSObject, MTKViewDelegate {
                 for d in segment.dabs {
                     for kind in kinds {
                         let r = grid.contact(d, kind: kind, radius: segment.tool.canvasRadius,
-                                                 pencilHardness: segment.tool.pencilReach)
+                                                 pencilHardness: segment.tool.pencilReach,
+                                                 tipJitter: segment.tool.tipJitter)
                         blockGrid.forEachTile(r) { pendingBlocks.insert($0) }
                     }
                 }
@@ -3596,6 +3610,10 @@ final class Renderer: NSObject, MTKViewDelegate {
         case .marker:
             // k_marker lays its dry ink into the stain.
             encodeDabTiles(seg, enc: enc, now: now)
+
+        case .imported:
+            // k_tip stamps the brush's tip into the stain, its ink dry.
+            encodeDabTiles(seg, enc: enc, now: now)
         }
     }
 
@@ -3682,15 +3700,21 @@ final class Renderer: NSObject, MTKViewDelegate {
         let inverts = t.inverts
         let isInk = t.kind == .ink || t.kind == .sponge || inverts
         let isMarker = t.kind == .marker && !inverts
+        let isTip = t.kind == .imported && !inverts
         setUniforms(enc, uniforms(tool: t))
         enc.setTexture(paper, index: Int(TEX_PAPER))
+        if inverts || isTip {
+            // An imported brush's tip and grain (k_invert binds them for
+            // every tool; it reads them only for an imported brush).
+            bindTip(t, enc: enc)
+        }
         if inverts {
             enc.setTexture(base, index: Int(TEX_BASE))
             enc.setTexture(surf, index: Int(TEX_SURF))
             enc.setTexture(oil, index: Int(TEX_OIL))
             enc.setTexture(stain, index: Int(TEX_STAIN))
             enc.setTexture(ink, index: Int(TEX_INK))
-        } else if isMarker {
+        } else if isMarker || isTip {
             enc.setTexture(stain, index: Int(TEX_STAIN))
         } else if isInk {
             enc.setTexture(ink, index: Int(TEX_INK))
@@ -3714,7 +3738,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             bins.removeAll(keepingCapacity: true)
             for d in seg.dabs[start..<min(start + batchSize, seg.dabs.count)] {
                 let bit = UInt32(1) << dabs.count
-                let r = grid.contact(d, kind: t.kind, radius: t.canvasRadius, pencilHardness: t.pencilReach)
+                let r = grid.contact(d, kind: t.kind, radius: t.canvasRadius, pencilHardness: t.pencilReach,
+                                     tipJitter: t.tipJitter)
                 dabs.append(toCarnet(d))
                 grid.forEachTile(r) { dabBins.insert(tile: $0, bit: bit) }
                 grid.forEachTile(r, margin: 1) { dirty.insert($0) }
@@ -3729,7 +3754,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             guard !bins.isEmpty else { continue }
             upload(dabs, to: enc, index: Int(BUF_DABS))
             upload(bins, to: enc, index: Int(BUF_TILES))
-            dispatchTiles(enc, inverts ? "k_invert" : isMarker ? "k_marker" : isInk ? "k_inkDeposit" : "k_pencil",
+            dispatchTiles(enc, inverts ? "k_invert" : isTip ? "k_tip" : isMarker ? "k_marker"
+                            : isInk ? "k_inkDeposit" : "k_pencil",
                           count: bins.count)
         }
     }
@@ -4351,6 +4377,76 @@ final class Renderer: NSObject, MTKViewDelegate {
     private func press(_ p: StampPrint, scale k: Float) -> StampPress {
         StampPress(center: p.center * k, side: p.side * k, rotation: p.rotation, color: p.color,
                    ink: p.ink, seed: p.seed, refScale: k)
+    }
+
+    // MARK: - Imported brushes
+
+    /// An imported brush's images by its id (the app's library, see
+    /// ImportedBrushes), loaded when a stroke first needs them. Nil, or a
+    /// brush no longer there: the round tip and the stand-in grain.
+    static var tipImages: ((String) -> (shape: TipImage?, grain: TipImage?))?
+
+    private struct TipTextures {
+        var shape: MTLTexture?
+        var grain: MTLTexture?
+    }
+    private var tipTextures: [String: TipTextures] = [:]
+
+    /// Forgets a brush's images (it was deleted or imported again).
+    func forgetTip(_ id: String) { tipTextures[id] = nil }
+
+    private func tipTexture(_ image: TipImage?) -> MTLTexture? {
+        guard let im = image, im.width > 0, im.height > 0, im.pixels.count >= im.width * im.height else { return nil }
+        return im.pixels.withUnsafeBytes { b in
+            uploadedTexture(.r8Unorm, im.width, im.height, bytes: b.baseAddress!, bytesPerRow: im.width)
+        }
+    }
+
+    private func textures(forTip id: String) -> TipTextures {
+        if let t = tipTextures[id] { return t }
+        let images = id.isEmpty ? nil : Self.tipImages?(id)
+        let t = TipTextures(shape: tipTexture(images?.shape), grain: tipTexture(images?.grain))
+        tipTextures[id] = t
+        return t
+    }
+
+    /// k_tip's and k_invert's tip: its settings (BUF_TIP) and images
+    /// (TEX_TIP_SHAPE, TEX_TIP_GRAIN; a blank stands in for any missing).
+    private func bindTip(_ t: ToolState, enc: MTLComputeCommandEncoder) {
+        var p = CarnetTipParams()
+        p.opacity = 1
+        p.roundness = 1
+        p.grainScale = 1
+        p.grainSize = SIMD2<Float>(1, 1)
+        var shape: MTLTexture?, grain: MTLTexture?
+        if t.kind == .imported, let tip = t.tip {
+            let tex = textures(forTip: tip.id)
+            shape = tip.hasShape ? tex.shape : nil
+            grain = tip.hasGrain ? tex.grain : nil
+            p.sizePressure = tip.sizePressure
+            p.minSize = 0
+            p.opacity = tip.opacity
+            p.opacityPressure = tip.opacityPressure
+            p.rotation = tip.rotation
+            p.angle = tip.angle
+            p.azimuth = tip.azimuth ? 1 : 0
+            p.scatter = tip.scatter
+            p.jitter = tip.jitter
+            p.shapeInvert = tip.shapeInvert ? 1 : 0
+            p.hasShape = shape != nil ? 1 : 0
+            p.hardness = tip.hardness
+            p.grainDepth = tip.grainDepth
+            // Grain pixels follow the strokes' scale, as the tip's size does.
+            p.grainScale = tip.grainScale * t.resScale
+            p.grainMovement = tip.grainMovement
+            p.grainInvert = tip.grainInvert ? 1 : 0
+            p.hasGrain = grain != nil ? 1 : 0
+            p.roundness = tip.roundness
+            if let g = grain { p.grainSize = SIMD2<Float>(Float(g.width), Float(g.height)) }
+        }
+        enc.setBytes(&p, length: MemoryLayout<CarnetTipParams>.stride, index: Int(BUF_TIP))
+        enc.setTexture(shape ?? untorn, index: Int(TEX_TIP_SHAPE))
+        enc.setTexture(grain ?? untorn, index: Int(TEX_TIP_GRAIN))
     }
 
     /// A stamp's face as the GPU samples it: one channel, 1 where the

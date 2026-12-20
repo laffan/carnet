@@ -2576,6 +2576,128 @@ SPL_INLINE float paintCoverAt(float4 surf, float4 oil)
 }
 
 // ---------------------------------------------------------------------------
+// An imported brush (a Procreate brush file, CarnetTipParams): each dab
+// stamps the brush's shape image, sized by pressure and turned with the
+// stroke, the Pencil's lean or at random as the brush is set, and its
+// grain image lets the paint through where it is light, either lying on
+// the paper (Texturized) or rolling with the tip (Moving). Its ink goes
+// into the stain already dry, as the marker's does: where the stroke
+// crosses itself or other ink it keeps the denser of the two (k_tip), so
+// a stroke never builds past its opacity. Procreate's wet mixing, wet and
+// burnt edges and dual brushes are not drawn.
+//
+// A brush whose shape or grain is one of Procreate's own (the file only
+// names it) has no image: the shape is drawn as a round tip and the grain
+// as a stand-in, noise of about the paper's scale.
+// ---------------------------------------------------------------------------
+
+struct TipFrame {
+    float2 c;       // canvas px: the dab's centre, strewn across the stroke
+    float2 ax;      // unit: the shape image's x across the canvas
+    float2 ay;      // unit: its y
+    float r;        // canvas px: half the tip's size
+    float alpha;    // the dab's opacity
+};
+
+SPL_INLINE uint tipHash(CarnetDab d)
+{
+    return hashU(uint(d.seed * 65535.0f) ^ hashU(uint(max(d.travel, 0.0f) * 16.0f) + 0x71U));
+}
+
+SPL_INLINE TipFrame tipFrame(CarnetDab d, CarnetToolParams T, CarnetTipParams P)
+{
+    TipFrame f;
+    float p = saturate(d.pressure);
+    float size = mix(1.0f, mix(saturate(P.minSize), 1.0f, p), saturate(P.sizePressure));
+    f.r = max(T.radius * size, 0.5f);
+    uint h = tipHash(d);
+    float heading = atan2(d.dir.y, d.dir.x);
+    float lean = length(d.azimuth) > 1e-3f ? atan2(d.azimuth.y, d.azimuth.x) : heading;
+    float a = P.angle + (P.azimuth > 0.5f ? lean : clamp(P.rotation, -1.0f, 1.0f) * heading)
+            + saturate(P.scatter) * 3.14159265f * (2.0f * h01(h) - 1.0f);
+    f.ax = f2(cos(a), sin(a));
+    f.ay = f2(-f.ax.y, f.ax.x);
+    float jit = P.jitter * 2.0f * f.r * (2.0f * h01(hashU(h + 0x5bU)) - 1.0f);
+    f.c = d.pos + f2(-d.dir.y, d.dir.x) * jit;
+    f.alpha = saturate(P.opacity) * mix(1.0f, p, saturate(P.opacityPressure));
+    return f;
+}
+
+// Where canvas point x falls on the shape image (xy, 0..1 each way), and
+// z 1 inside the tip's square, 0 outside it.
+SPL_INLINE float3 tipLocal(float2 x, TipFrame f, CarnetTipParams P)
+{
+    float2 rel = x - f.c;
+    float u = dot(rel, f.ax) / f.r;
+    float v = dot(rel, f.ay) / (f.r * clamp(P.roundness, 0.05f, 1.0f));
+    if (abs(u) > 1.0f || abs(v) > 1.0f) return float3(0.0f);
+    if (P.flipX > 0.5f) u = -u;
+    if (P.flipY > 0.5f) v = -v;
+    float3 o;
+    o.x = 0.5f + 0.5f * u;
+    o.y = 0.5f + 0.5f * v;
+    o.z = 1.0f;
+    return o;
+}
+
+// Where canvas point x falls on the grain image (in tiles: repeats).
+SPL_INLINE float2 tipGrainUV(float2 x, TipFrame f, CarnetTipParams P)
+{
+    float2 g = x - saturate(P.grainMovement) * f.c;
+    float2 tile = max(P.grainSize, f2(1.0f, 1.0f)) * max(P.grainScale, 0.01f);
+    return f2(g.x / tile.x, g.y / tile.y);
+}
+
+// The stand-in grain (no image): paper-scale specks, about half light and
+// half dark, with soft edges between, 0..1.
+SPL_INLINE float tipStandInGrain(float2 x, TipFrame f, CarnetTipParams P, float res)
+{
+    float2 g = x - saturate(P.grainMovement) * f.c;
+    float k = 1.0f / max(3.0f * res, 0.5f);
+    return smoothstep(-0.18f, 0.18f, fbm(g * k, 3, 0x6a1U));
+}
+
+// How much of a pixel one dab covers: the shape there (`shape`, the image
+// sampled at tipLocal; ignored for a round tip), let through by the grain
+// (`grain`, the image sampled at tipGrainUV; ignored without one), at the
+// dab's opacity.
+SPL_INLINE float tipCover(float2 x, TipFrame f, CarnetTipParams P, float shape, float grain, float res)
+{
+    float s;
+    if (P.hasShape > 0.5f) {
+        s = P.shapeInvert > 0.5f ? 1.0f - shape : shape;
+    } else {
+        float2 rel = x - f.c;
+        float u = dot(rel, f.ax);
+        float v = dot(rel, f.ay) / clamp(P.roundness, 0.05f, 1.0f);
+        float rho = sqrt(u * u + v * v);
+        float edge = max(mix(0.5f, 0.02f, saturate(P.hardness)) * f.r, max(res, 0.75f));
+        s = saturate((f.r - rho) / edge);
+    }
+    if (s <= 0.0f) return 0.0f;
+    float depth = saturate(P.grainDepth);
+    if (depth > 0.0f) {
+        float g = P.hasGrain > 0.5f ? grain : tipStandInGrain(x, f, P, res);
+        if (P.grainInvert > 0.5f && P.hasGrain > 0.5f) g = 1.0f - g;
+        s *= mix(1.0f, saturate(g), depth);
+    }
+    return saturate(s) * f.alpha;
+}
+
+// The inverted imported brush: its tip takes the marks it covers, by how
+// far it moved (a first touch as a whole tip's breadth), as the marker's
+// nib does.
+SPL_CONSTANT float INVERT_TIP = 5.0f;
+
+SPL_INLINE float tipEraseKeep(float cover, CarnetDab d, TipFrame f)
+{
+    if (cover <= 0.0f) return 1.0f;
+    float travel = d.ds > 0.0f ? min(d.ds / (2.0f * f.r), 1.0f) : (d.travel <= 0.0f ? 1.0f : 0.0f);
+    float dwell = 3.0f * max(d.dt, 0.0f);
+    return exp(-INVERT_TIP * cover * (travel + dwell));
+}
+
+// ---------------------------------------------------------------------------
 // The inverted tool (a double tap on the Pencil's barrel): the tool as it
 // is set, its size, pressure, grain, hairs, bristles, nib or sponge face,
 // takes away instead of laying down. Where it bears it takes every kind of

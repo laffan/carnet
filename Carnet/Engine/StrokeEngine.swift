@@ -14,6 +14,9 @@ public enum ToolKind: Int, CaseIterable {
     case sponge = 3
     /// A poster marker's felt nib, its ink laid dry (CARNET_TOOL_MARKER).
     case marker = 4
+    /// A brush imported from Procreate (CARNET_TOOL_IMPORTED): its tip and
+    /// grain stamped, its ink laid dry (BrushTip).
+    case imported = 5
 }
 
 /// One raw stylus sample in canvas pixel space.
@@ -76,6 +79,12 @@ public struct BrushConfig {
     /// as `load` is then the larger of ink and water. Ink only, unless it
     /// is set after.
     public var neverDry: Bool
+    /// An imported brush: dab spacing (a share of the tip's diameter), how
+    /// far pressure sets its size, and how far its dabs stray across the
+    /// stroke (BrushTip).
+    public var tipSpacing: Float = 0.1
+    public var tipSizePressure: Float = 0
+    public var tipJitter: Float = 0
 
     public init(kind: ToolKind, radius: Float, load: Float, seed: Float? = nil, resume: StrokeResume? = nil,
                 neverDry: Bool? = nil) {
@@ -147,6 +156,7 @@ public final class StrokeEngine {
         case .oil: return 0.457
         case .sponge: return 0.839
         case .marker: return 0.193
+        case .imported: return 0.733
         }
     }
 
@@ -193,7 +203,7 @@ public final class StrokeEngine {
         // pressure-shaped body. So does the marker, which has no taper: its
         // first dab sweeps back to the touchdown point, and one held still
         // marks within a frame (tick()). A tap still leaves a mark (end()).
-        if config.kind == .pencil {
+        if config.kind == .pencil || config.kind == .imported {
             emitDab(at: s, pressure: smoothPressure, dt: 1.0 / 240.0, ds: spacing(for: smoothPressure))
         }
     }
@@ -220,7 +230,9 @@ public final class StrokeEngine {
 
     /// Brushes taper in; a redraw resuming part-way through a stroke does
     /// not, nor do the pencil and the marker, which lay at first contact.
-    private var tapersStart: Bool { config.kind != .pencil && config.kind != .marker && config.resume == nil }
+    private var tapersStart: Bool {
+        config.kind != .pencil && config.kind != .marker && config.kind != .imported && config.resume == nil
+    }
 
     // MARK: - Marker nib
 
@@ -418,6 +430,12 @@ public final class StrokeEngine {
             // markerCover() in CarnetCore.h sweeps the nib from one dab to
             // the next, so the spacing need only follow the turns.
             return max(0.5, 0.25 * max(R, 1))
+        case .imported:
+            // The brush's own spacing, of the tip as wide as pressure makes
+            // it (tipFrame() in CarnetCore.h).
+            let p = min(max(pressure, 0), 1)
+            let size = 1 + (p - 1) * min(max(config.tipSizePressure, 0), 1)
+            return max(0.5, config.tipSpacing * 2 * max(R * size, 0.5))
         }
     }
 
@@ -429,6 +447,7 @@ public final class StrokeEngine {
         case .oil: return config.radius * 1.42 + 3
         case .sponge: return config.radius + 3
         case .marker: return StrokeEngine.markerReach(radius: config.radius, ds: 0, bleed: Float(StrokeEngine.markerBleedMax))
+        case .imported: return BrushTip.reach(radius: config.radius, jitter: config.tipJitter)
         }
     }
 
@@ -591,7 +610,7 @@ public final class StrokeEngine {
             reservoir += (1 - reservoir) * (1 - exp(-StrokeEngine.markerFeed(fresh: fresh) * max(dt, 0)))
             let hold = StrokeEngine.markerHold(fresh: fresh) * R
             reservoir *= exp(-max(ds, 0) * (0.55 + 0.45 * pressure) / hold)
-        case .pencil, .sponge:
+        case .pencil, .sponge, .imported:
             break
         }
         travel += ds

@@ -33,6 +33,31 @@ float4 Tex4::sample(float2 uv) const
     return lerp(a, b, f.y);
 }
 
+float4 Tex4::sampleZero(float2 uv) const
+{
+    float2 t = uv * f2(float(w), float(h)) - 0.5f;
+    float2 f0 = floor(t);
+    float2 f = t - f0;
+    int x0 = int(f0.x), y0 = int(f0.y);
+    auto at = [&](int x, int y) { return x < 0 || y < 0 || x >= w || y >= h ? float4(0.0f) : read(x, y); };
+    float4 a = lerp(at(x0, y0), at(x0 + 1, y0), f.x);
+    float4 b = lerp(at(x0, y0 + 1), at(x0 + 1, y0 + 1), f.x);
+    return lerp(a, b, f.y);
+}
+
+float4 Tex4::sampleRepeat(float2 uv) const
+{
+    float2 t = uv * f2(float(w), float(h)) - 0.5f;
+    float2 f0 = floor(t);
+    float2 f = t - f0;
+    int x0 = int(f0.x), y0 = int(f0.y);
+    auto wrap = [](int v, int n) { int m = v % n; return m < 0 ? m + n : m; };
+    auto at = [&](int x, int y) { return read(wrap(x, w), wrap(y, h)); };
+    float4 a = lerp(at(x0, y0), at(x0 + 1, y0), f.x);
+    float4 b = lerp(at(x0, y0 + 1), at(x0 + 1, y0 + 1), f.x);
+    return lerp(a, b, f.y);
+}
+
 static float4 coarseAt(const Tex4& field, int x, int y, int CW, int CH)
 {
     float2 uv = (f2(float(x), float(y)) + 0.5f) / (float(CARNET_INK_COARSE) * f2(float(CW), float(CH)));
@@ -161,6 +186,48 @@ void Engine::marker(const std::vector<CarnetDab>& dabs)
             float2 x = f2(float(xx) + 0.5f, float(y) + 0.5f);
             float m = 0.0f;
             for (const CarnetDab& d : dabs) m = std::max(m, markerCover(x, d, U.tool, U.surface.resScale));
+            if (m <= 0.0f) continue;
+            float4 st = stain.read(xx, y);
+            float4 od = markerStain(U.tool.color.xyz, m);
+            if (od.x <= st.x && od.y <= st.y && od.z <= st.z && od.w <= st.w) continue;
+            stain.write(toHalf(max(st, od)), xx, y);
+        }
+    }
+}
+
+// k_tip
+float Engine::tipReach() const
+{
+    // The tip's square at full size, turned, and strewn across the stroke.
+    return std::max(U.tool.radius, 0.5f) * (1.4143f + 2.0f * std::max(tipParams.jitter, 0.0f)) + 2.0f;
+}
+
+float Engine::tipDabCover(float2 x, const CarnetDab& d, TipFrame& f) const
+{
+    f = tipFrame(d, U.tool, tipParams);
+    float3 l = tipLocal(x, f, tipParams);
+    if (l.z <= 0.0f) return 0.0f;
+    float s = tipParams.hasShape > 0.5f ? tipShape.sampleZero(f2(l.x, l.y)).x : 1.0f;
+    float g = tipParams.hasGrain > 0.5f ? tipGrain.sampleRepeat(tipGrainUV(x, f, tipParams)).x : 0.5f;
+    return tipCover(x, f, tipParams, s, g, U.surface.resScale);
+}
+
+void Engine::tip(const std::vector<CarnetDab>& dabs)
+{
+    if (dabs.empty()) return;
+    float reach = tipReach();
+    Rect r = dabRect(dabs, reach);
+    #pragma omp parallel for schedule(dynamic, 4)
+    for (int y = r.y0; y < r.y1; ++y) {
+        for (int xx = r.x0; xx < r.x1; ++xx) {
+            float2 x = f2(float(xx) + 0.5f, float(y) + 0.5f);
+            float m = 0.0f;
+            TipFrame f;
+            for (const CarnetDab& d : dabs) {
+                float2 rel = x - d.pos;
+                if (dot(rel, rel) > reach * reach) continue;
+                m = std::max(m, tipDabCover(x, d, f));
+            }
             if (m <= 0.0f) continue;
             float4 st = stain.read(xx, y);
             float4 od = markerStain(U.tool.color.xyz, m);
@@ -713,6 +780,7 @@ void Engine::invert(const std::vector<CarnetDab>& dabs)
         reach = std::max(R, 0.6f) * (1.25f + 0.35f * std::sqrt(std::min(maxHeld, MARKER_BLEED_TIME))) * 1.15f + maxDs + 3.0f;
         break;
     }
+    case CARNET_TOOL_IMPORTED: reach = tipReach(); break;
     default: reach = R + 2.0f; break;
     }
     Rect r = dabRect(dabs, reach);
@@ -730,7 +798,12 @@ void Engine::invert(const std::vector<CarnetDab>& dabs)
             for (const CarnetDab& d : dabs) {
                 float2 rel = x - d.pos;
                 if (dot(rel, rel) > reach * reach) continue;
-                keep *= invertKeep(x, d, U.tool, U.surface, paperH, sf.y, cover, paint);
+                if (U.tool.kind == CARNET_TOOL_IMPORTED) {
+                    TipFrame f;
+                    keep *= tipEraseKeep(tipDabCover(x, d, f), d, f);
+                } else {
+                    keep *= invertKeep(x, d, U.tool, U.surface, paperH, sf.y, cover, paint);
+                }
             }
             if (keep >= 1.0f) continue;
             InvertOut o = invertTake(keep, bs, sf, ol, st, w4);

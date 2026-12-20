@@ -4,6 +4,8 @@
 #                  metal_stdlib (catches C++-level mistakes, not Metal-only rules)
 #   make psd       PSD reader and writer: round trip, damaged files, and a
 #                  cross-check with ImageMagick when it is installed
+#   make brush     Procreate brush reader: sample and damaged files
+#                  (BRUSHES=a.brush prints what it reads from your own)
 #   make pencil    a test sheet of the pencil's grades (build/out)
 #   make stamp     a test sheet of rubber stamp prints (build/out)
 #   make run       build everything, render all scenarios on all surfaces
@@ -20,7 +22,7 @@ BUILD    := build
 SCENARIOS := ink wash pencil oil mixed interact blend
 SURFACES  := 0 1 2
 
-.PHONY: all check test run clean psd pencil stamp
+.PHONY: all check test run clean psd brush pencil stamp
 
 all: $(BUILD)/run $(BUILD)/strokegen
 
@@ -30,8 +32,8 @@ $(BUILD):
 $(BUILD)/run: run.cpp engine.cpp engine.h $(SHADERS)/CarnetCore.h $(SHADERS)/CarnetCompat.h $(SHADERS)/CarnetTypes.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) run.cpp engine.cpp -o $@
 
-$(BUILD)/strokegen: strokegen/main.swift ../Carnet/Engine/StrokeEngine.swift ../Carnet/Engine/StrokeDocument.swift | $(BUILD)
-	$(SWIFTC) -O ../Carnet/Engine/StrokeEngine.swift ../Carnet/Engine/StrokeDocument.swift strokegen/main.swift -o $@
+$(BUILD)/strokegen: strokegen/main.swift ../Carnet/Engine/StrokeEngine.swift ../Carnet/Engine/StrokeDocument.swift ../Carnet/Engine/BrushTip.swift | $(BUILD)
+	$(SWIFTC) -O ../Carnet/Engine/StrokeEngine.swift ../Carnet/Engine/StrokeDocument.swift ../Carnet/Engine/BrushTip.swift strokegen/main.swift -o $@
 
 check:
 	$(CXX) -std=c++17 -fsyntax-only -x c++ -D__METAL_VERSION__=300 -flax-vector-conversions=none \
@@ -52,8 +54,12 @@ $(BUILD)/erase_test: erase_test.cpp engine.cpp engine.h $(SHADERS)/CarnetCore.h 
 $(BUILD)/place_test: place_test.cpp engine.cpp engine.h $(SHADERS)/CarnetCore.h $(SHADERS)/CarnetCompat.h $(SHADERS)/CarnetTypes.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) place_test.cpp engine.cpp -o $@
 
+$(BUILD)/tip_test: tip_test.cpp engine.cpp engine.h $(SHADERS)/CarnetCore.h $(SHADERS)/CarnetCompat.h $(SHADERS)/CarnetTypes.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) tip_test.cpp engine.cpp -o $@
+
 STROKE_TEST_SRC := ../Carnet/Engine/StrokeEngine.swift ../Carnet/Engine/CanvasTiles.swift \
-                   ../Carnet/Engine/ImageExport.swift ../Carnet/Engine/StrokeDocument.swift
+                   ../Carnet/Engine/ImageExport.swift ../Carnet/Engine/StrokeDocument.swift \
+                   ../Carnet/Engine/BrushTip.swift
 
 $(BUILD)/pencil_preview: pencil_preview.cpp engine.cpp engine.h $(SHADERS)/CarnetCore.h $(SHADERS)/CarnetCompat.h $(SHADERS)/CarnetTypes.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) pencil_preview.cpp engine.cpp -o $@
@@ -94,15 +100,30 @@ $(BUILD)/psd_test: psd_test/main.c $(PSD_SRC) | $(BUILD)
 	clang -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
 	    -I../Carnet/Engine ../Carnet/Engine/PSDCodec.c psd_test/main.c -lz -lm -o $@
 
+BRUSH_SRC := ../Carnet/Engine/BrushCodec.c ../Carnet/Engine/BrushCodec.h
+
+# The Procreate brush reader, with the sanitizers as the PSD test has them.
+# BRUSHES=path/to/a.brush prints what the reader finds in your own files.
+$(BUILD)/brush_test: brush_test/main.c $(BRUSH_SRC) | $(BUILD)
+	gcc -std=gnu11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-unused-parameter \
+	    -I../Carnet/Engine ../Carnet/Engine/BrushCodec.c brush_test/main.c -lz -lm -o $@ 2>/dev/null || \
+	clang -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
+	    -I../Carnet/Engine ../Carnet/Engine/BrushCodec.c brush_test/main.c -lz -lm -o $@
+
+brush: $(BUILD)/brush_test
+	python3 -I brush_test/make_samples.py $(BUILD)
+	$(BUILD)/brush_test $(BUILD) $(BRUSHES)
+
 psd: $(BUILD)/psd_test
 	$(BUILD)/psd_test
 	psd_test/crosscheck.sh $(BUILD)/psd_test
 
-test: $(BUILD)/media_test $(BUILD)/erase_test $(BUILD)/place_test $(BUILD)/stroke_test $(BUILD)/style_test psd
+test: $(BUILD)/media_test $(BUILD)/erase_test $(BUILD)/tip_test $(BUILD)/place_test $(BUILD)/stroke_test $(BUILD)/style_test psd brush
 	$(BUILD)/style_test
 	$(BUILD)/stroke_test
 	OMP_NUM_THREADS=1 $(BUILD)/media_test
 	$(BUILD)/erase_test
+	$(BUILD)/tip_test
 	$(BUILD)/place_test
 
 run: all

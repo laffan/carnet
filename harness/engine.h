@@ -20,6 +20,9 @@ struct Tex4 {
     void write(float4 v, uint2 c) { write(v, int(c.x), int(c.y)); }
     // Bilinear fetch at normalised coordinates, clamp to edge (Metal sampler).
     float4 sample(float2 uv) const;
+    // The same, clamped to zero past the edge, or repeating (k_tip's samplers).
+    float4 sampleZero(float2 uv) const;
+    float4 sampleRepeat(float2 uv) const;
 };
 
 struct Rect {
@@ -74,6 +77,15 @@ struct Engine {
     void solventDab(const CarnetDab& d);                             // k_solvent
     // k_invert: the tool as U.tool has it, inverted, over every kind of mark.
     void invert(const std::vector<CarnetDab>& dabs);
+    // An imported brush (k_tip): U.tool with kind CARNET_TOOL_IMPORTED,
+    // its tip settings and images (r: how much paint passes).
+    CarnetTipParams tipParams{};
+    Tex4 tipShape, tipGrain;
+    void tip(const std::vector<CarnetDab>& dabs);
+    // StrokeEngine.reach for an imported brush.
+    float tipReach() const;
+    // One dab's cover at x (as Kernels.metal's tipDabCover).
+    float tipDabCover(float2 x, const CarnetDab& d, carnet::TipFrame& f) const;
     // inkOnly: CARNET_DRY_INK_ONLY (wet paint stays wet).
     void dryAll(bool inkOnly = false);
     void composite(std::vector<uint8_t>& rgb) const;

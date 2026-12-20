@@ -31,6 +31,8 @@
 		D2B1C3A4E5F60718293A4B51 /* LayeredScrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2B1C3A4E5F60718293A4B52 /* LayeredScrap.swift */; };
 		D2B1C3A4E5F60718293A4B53 /* LayersPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2B1C3A4E5F60718293A4B54 /* LayersPanel.swift */; };
 		D2B1C3A4E5F60718293A4B55 /* PSDCodec.c in Sources */ = {isa = PBXBuildFile; fileRef = D2B1C3A4E5F60718293A4B56 /* PSDCodec.c */; };
+		B7C1D2E3F4051627384950A1 /* BrushCodec.c in Sources */ = {isa = PBXBuildFile; fileRef = B7C1D2E3F4051627384950A2 /* BrushCodec.c */; };
+		B7C1D2E3F4051627384950A4 /* BrushTip.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C1D2E3F4051627384950A5 /* BrushTip.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -64,6 +66,9 @@
 		D2B1C3A4E5F60718293A4B54 /* LayersPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LayersPanel.swift"; sourceTree = "<group>"; };
 		D2B1C3A4E5F60718293A4B56 /* PSDCodec.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "PSDCodec.c"; sourceTree = "<group>"; };
 		D2B1C3A4E5F60718293A4B57 /* PSDCodec.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "PSDCodec.h"; sourceTree = "<group>"; };
+		B7C1D2E3F4051627384950A2 /* BrushCodec.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "BrushCodec.c"; sourceTree = "<group>"; };
+		B7C1D2E3F4051627384950A3 /* BrushCodec.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "BrushCodec.h"; sourceTree = "<group>"; };
+		B7C1D2E3F4051627384950A5 /* BrushTip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BrushTip.swift"; sourceTree = "<group>"; };
 		D2B1C3A4E5F60718293A4B58 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -139,6 +144,9 @@
 				C1A0B2C3D4E5F60718293A42 /* CanvasSnapshot.swift */,
 				D2B1C3A4E5F60718293A4B56 /* PSDCodec.c */,
 				D2B1C3A4E5F60718293A4B57 /* PSDCodec.h */,
+				B7C1D2E3F4051627384950A2 /* BrushCodec.c */,
+				B7C1D2E3F4051627384950A3 /* BrushCodec.h */,
+				B7C1D2E3F4051627384950A5 /* BrushTip.swift */,
 				F902DAB156B6ABF2E1450A78 /* Carnet-Bridging-Header.h */,
 			);
 			path = Engine;
@@ -246,6 +254,8 @@
 				D2B1C3A4E5F60718293A4B51 /* LayeredScrap.swift in Sources */,
 				D2B1C3A4E5F60718293A4B53 /* LayersPanel.swift in Sources */,
 				D2B1C3A4E5F60718293A4B55 /* PSDCodec.c in Sources */,
+				B7C1D2E3F4051627384950A1 /* BrushCodec.c in Sources */,
+				B7C1D2E3F4051627384950A4 /* BrushTip.swift in Sources */,
 				A7E195D21058EE6BD8FA46DA /* Kernels.metal in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

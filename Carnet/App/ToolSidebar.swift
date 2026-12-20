@@ -352,6 +352,9 @@ extension ToolPreset {
             return "\(size) · Absorb \(pc(load)) · Softness \(pc(paintDensity)) · \(s)"
         case .marker:
             return "\(size) · Age \(pc(1 - load))" + ((chisel ?? false) ? " · Chisel" : "")
+        case .imported:
+            // Not saved as presets yet (docs/imported-brushes.md).
+            return "\(size) · Opacity \(pc(load))"
         }
     }
 }
@@ -1270,7 +1273,7 @@ enum ToolArt {
             case .ink: return .ink(load: load, water: water)
             case .oil: return .oil(paint: load, density: density)
             case .pencil: return .pencil(hardness: hardness ?? PencilGrade.defaultHardness, soluble: soluble)
-            case .sponge, .marker: return nil
+            case .sponge, .marker, .imported: return nil
             }
         }
 
@@ -1335,6 +1338,8 @@ enum ToolArt {
         case .oil: word = "oil"
         case .sponge: word = "sponge"
         case .marker: word = "marker"
+        // No picture yet (docs/imported-brushes.md): UIImage(named:) finds none.
+        case .imported: word = "imported"
         }
         return "tool-\(word)-\(index)"
     }
