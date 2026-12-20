@@ -222,9 +222,9 @@ kernel void k_marker(constant CarnetUniforms& U                [[buffer(BUF_UNIF
 
 // ---------------------------------------------------------------------------
 // An imported brush: one threadgroup per touched tile, as k_marker. Each
-// dab stamps the tip's shape, let through by its grain (carnet::tipCover);
-// the densest cover over the tile's dabs goes into the stain, already
-// dry, where it is denser than what is there.
+// dab stamps the tip's shape, let through by its grain (carnet::tipCover),
+// over what the dabs before it left (carnet::tipLay), and the ink goes
+// into the stain already dry.
 // ---------------------------------------------------------------------------
 // One dab's cover at x, the brush's images sampled (no image: the round
 // tip or the stand-in grain, see carnet::tipCover).
@@ -264,17 +264,17 @@ kernel void k_tip(constant CarnetUniforms& U                [[buffer(BUF_UNIFORM
     int2 p = tilePixel(bin.x, tid);
     if (!insideCanvas(p, U)) return;
     float2 x = carnet::toF2(p) + 0.5f;
-    float m = 0.0f;
-    carnet::TipFrame f;
-    for (uint mask = bin.y; mask != 0; mask &= mask - 1u) {
-        m = max(m, tipDabCover(x, dabs[ctz(mask)], U, P, shape, grain, f));
-    }
-    if (m <= 0.0f) return;
     uint2 c = carnet::toU2(p);
     float4 st = stain.read(c);
-    float4 od = carnet::markerStain(U.tool.color.xyz, m);
-    if (od.x <= st.x && od.y <= st.y && od.z <= st.z && od.w <= st.w) return;
-    stain.write(carnet::roundHalf(max(st, od)), c);
+    float4 was = carnet::tipLight(st), light = was;
+    float4 ink = carnet::tipLight(carnet::markerStain(U.tool.color.xyz, 1.0f));
+    carnet::TipFrame f;
+    for (uint mask = bin.y; mask != 0; mask &= mask - 1u) {
+        float cover = tipDabCover(x, dabs[ctz(mask)], U, P, shape, grain, f);
+        if (cover > 0.0f) light = carnet::tipLay(light, ink, cover, f.alpha);
+    }
+    if (light.x == was.x && light.y == was.y && light.z == was.z && light.w == was.w) return;
+    stain.write(carnet::roundHalf(max(st, carnet::tipStain(light))), c);
 }
 
 // ---------------------------------------------------------------------------

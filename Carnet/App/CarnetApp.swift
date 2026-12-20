@@ -13,6 +13,9 @@ struct CarnetApp: App {
                 // A Photoshop file or a Procreate brush sent to Carnet (share
                 // sheet, Files).
                 .onOpenURL { IncomingFiles.receive($0) }
+                // In the window already open: iPadOS would make another for
+                // each file, starting at the desk.
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         }
     }
 }

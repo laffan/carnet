@@ -375,4 +375,14 @@ do {
     require(dot.count == 1 && dot[0].ds == 0, "a marker tap is the nib's round print")
 }
 
+// Clear keeps the paper and the dry time last set: the marks drawn next are
+// redrawn on them.
+do {
+    let doc = StrokeDocument(name: "Cleared", size: SIMD2(400, 300), scale: 1, surface: 0)
+    doc.recordSurface(2, time: 1)
+    doc.recordDryTime(9, time: 2)
+    doc.clear()
+    require(doc.surface == 2 && doc.dryTime == 9, "Clear forgot the paper or the dry time")
+}
+
 print("Stroke and tile checks passed")

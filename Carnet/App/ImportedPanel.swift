@@ -97,9 +97,9 @@ final class ImportedPanel: UIView {
     static func lacking(_ e: ImportedBrushes.Entry?) -> String? {
         guard let e = e else { return nil }
         switch (e.lacksShape, e.lacksGrain) {
-        case (true, true): return "Drawn with a round tip and a plain grain: Procreate’s images not found"
-        case (true, false): return "Drawn with a round tip: Procreate’s shape not found"
-        case (false, true): return "Drawn with a plain grain: Procreate’s grain not found"
+        case (true, true): return "Shape and grain images not found"
+        case (true, false): return "Shape image not found: a round tip"
+        case (false, true): return "Grain image not found: a plain grain"
         case (false, false): return nil
         }
     }

@@ -829,7 +829,9 @@ public final class StrokeDocument {
 
     public func clear() {
         modified = Date()
+        // The paper and the dry time stay as they were last set.
         dryTime = currentDryTime
+        surface = currentSurface
         events.removeAll()
         ids.removeAll()
         undoable.removeAll()

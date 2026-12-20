@@ -125,6 +125,14 @@ void save(const Engine& e, const std::string& dir, const char* name)
 
 auto full = [](float) { return 1.0f; };
 
+// One dab, as a tap leaves it.
+std::vector<CarnetDab> tap(float2 at)
+{
+    std::vector<CarnetDab> d = stroke(at, at + f2(4, 0), 1.0f, full);
+    d.resize(1);
+    return d;
+}
+
 void roundAndOpacity()
 {
     Engine e;
@@ -241,14 +249,45 @@ void grain()
     d.tipParams.grainDepth = 0.5f;
     d.tipParams.grainSize = f2(32, 32);
     d.tipParams.grainScale = 1;
-    d.tip(stroke(f2(20, 40), f2(180, 40), 1.0f, full));
+    d.tip(tap(f2(84, 40)));
     float half = markerStain(d.U.tool.color.xyz, 0.5f).x;
-    check(std::abs(density(d, 84, 36) - half) < 0.05f * half, "half depth: the grain's dark lets half through");
+    check(std::abs(density(d, 84, 36) - half) < 0.05f * half, "half depth: the grain's dark lets half of a dab through");
+    // The next dab covers half of what that left.
+    d.tip(tap(f2(84, 40)));
+    float two = markerStain(d.U.tool.color.xyz, 0.75f).x;
+    check(std::abs(density(d, 84, 36) - two) < 0.05f * two, "and the next dab builds on it");
+
+    // A stroke's dabs build up to its opacity and stop there, however they
+    // are split into batches.
+    Engine b, c;
+    for (Engine* e : {&b, &c}) {
+        setup(*e, 200, 80, 18);
+        e->tipGrain = checker(32, 8);
+        e->tipParams.hasGrain = 1;
+        e->tipParams.grainDepth = 0.5f;
+        e->tipParams.grainSize = f2(32, 32);
+        e->tipParams.grainScale = 1;
+        e->tipParams.opacity = 0.6f;
+    }
+    std::vector<CarnetDab> all = stroke(f2(20, 40), f2(180, 40), 1.0f, full);
+    b.tip(all);
+    for (size_t i = 0; i < all.size(); i += 7)
+        c.tip(std::vector<CarnetDab>(all.begin() + i, all.begin() + std::min(i + 7, all.size())));
+    float cap = markerStain(b.U.tool.color.xyz, 0.6f).x, most = 0, apart = 0;
+    for (int y = 10; y < 70; ++y)
+        for (int x = 10; x < 190; ++x) {
+            most = std::max(most, density(b, x, y));
+            apart = std::max(apart, std::abs(density(b, x, y) - density(c, x, y)));
+        }
+    check(std::abs(density(b, 84, 36) - cap) < 0.02f * cap, "close dabs build up to the stroke's opacity");
+    check(most < 1.01f * cap, "and not past it");
+    std::printf("     split into batches: at most %.4f apart\n", apart);
+    check(apart < 0.01f * cap, "the same however the dabs are batched");
 
     // No image (Procreate's own grain): the stand-in breaks the stroke up.
     Engine s;
     setup(s, 200, 80, 18);
-    s.tipParams.grainDepth = 0.9f;
+    s.tipParams.grainDepth = 1;
     s.tip(stroke(f2(20, 40), f2(180, 40), 1.0f, full));
     int empty = 0, solid = 0;
     float full1 = markerStain(s.U.tool.color.xyz, 1.0f).x;
@@ -305,10 +344,10 @@ void largeImages()
     g.tipParams.grainDepth = 1;
     g.tipParams.grainSize = f2(512, 512);
     g.tipParams.grainScale = 0.23f;
-    g.tip(stroke(f2(20, 40), f2(180, 40), 1.0f, full));
+    g.tip(tap(f2(100, 40)));
     float lo = 1e9f, hi = 0;
     for (int y = 34; y < 46; ++y)
-        for (int x = 60; x < 140; ++x) { lo = std::min(lo, density(g, x, y)); hi = std::max(hi, density(g, x, y)); }
+        for (int x = 92; x < 108; ++x) { lo = std::min(lo, density(g, x, y)); hi = std::max(hi, density(g, x, y)); }
     float half = markerStain(g.U.tool.color.xyz, 0.5f).x;
     std::printf("     fine grain drawn small: %.3f to %.3f, half cover %.3f\n", lo, hi, half);
     check(hi - lo < 0.1f * half && std::abs(0.5f * (lo + hi) - half) < 0.1f * half,

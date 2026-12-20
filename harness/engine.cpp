@@ -242,23 +242,23 @@ void Engine::tip(const std::vector<CarnetDab>& dabs)
     if (dabs.empty()) return;
     makeTipMips();
     float reach = tipDabReach();
+    float4 ink = tipLight(markerStain(U.tool.color.xyz, 1.0f));
     Rect r = dabRect(dabs, reach);
     #pragma omp parallel for schedule(dynamic, 4)
     for (int y = r.y0; y < r.y1; ++y) {
         for (int xx = r.x0; xx < r.x1; ++xx) {
             float2 x = f2(float(xx) + 0.5f, float(y) + 0.5f);
-            float m = 0.0f;
+            float4 st = stain.read(xx, y);
+            float4 was = tipLight(st), light = was;
             TipFrame f;
             for (const CarnetDab& d : dabs) {
                 float2 rel = x - d.pos;
                 if (dot(rel, rel) > reach * reach) continue;
-                m = std::max(m, tipDabCover(x, d, f));
+                float cover = tipDabCover(x, d, f);
+                if (cover > 0.0f) light = tipLay(light, ink, cover, f.alpha);
             }
-            if (m <= 0.0f) continue;
-            float4 st = stain.read(xx, y);
-            float4 od = markerStain(U.tool.color.xyz, m);
-            if (od.x <= st.x && od.y <= st.y && od.z <= st.z && od.w <= st.w) continue;
-            stain.write(toHalf(max(st, od)), xx, y);
+            if (light.x == was.x && light.y == was.y && light.z == was.z && light.w == was.w) continue;
+            stain.write(toHalf(max(st, tipStain(light))), xx, y);
         }
     }
 }

@@ -4804,7 +4804,7 @@ final class CanvasViewController: UIViewController {
             selectImported(first.id)
             let lacking = tips.contains { ImportedPanel.lacking(ImportedBrushes.shared.entry($0.id)) != nil }
             BriefNote.show((tips.count == 1 ? "Imported “\(first.name)”" : "Imported \(tips.count) brushes")
-                           + (lacking ? "\nAdd Procreate Library… (in the Imported menu) gives it the images it names." : ""), in: view)
+                           + (lacking ? "\nSome of Procreate’s images are missing: Imported > Add Procreate Library…" : ""), in: view)
         }
         if !failed.isEmpty {
             showMessage("Could not import", failed.prefix(4).joined(separator: "\n")
@@ -4866,7 +4866,11 @@ final class CanvasViewController: UIViewController {
     /// nothing else is opening or importing. The card with the progress
     /// shows from the moment one arrives, while it is still copied in.
     @objc private func incomingFileArrived() {
-        guard let first = IncomingFiles.pending.first else { return }
+        guard let first = IncomingFiles.pending.first else {
+            // Another window took it: its card here is over.
+            if !importing { hideImportProgress() }
+            return
+        }
         guard first.ready else {
             // Its copy tells when it is in (`IncomingFiles.arrived` again).
             if !importing { showImportProgress(first.name, .copying, first.copied) }

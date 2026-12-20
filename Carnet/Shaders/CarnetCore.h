@@ -2581,10 +2581,10 @@ SPL_INLINE float paintCoverAt(float4 surf, float4 oil)
 // stroke, the Pencil's lean or at random as the brush is set, and its
 // grain image lets the paint through where it is light, either lying on
 // the paper or dragged along with the tip, which smears it. Its ink goes
-// into the stain already dry, as the marker's does: where the stroke
-// crosses itself or other ink it keeps the denser of the two (k_tip), so
-// a stroke never builds past its opacity. Procreate's wet mixing, wet and
-// burnt edges and dual brushes are not drawn.
+// into the stain already dry, as the marker's does. Dabs build up, each
+// covering a share of what shows, to the stroke's opacity and no further
+// (tipLay); denser ink already there stays. Procreate's wet mixing, wet
+// and burnt edges and dual brushes are not drawn.
 //
 // A brush whose shape or grain is one of Procreate's own (the file only
 // names it) has no image: the shape is drawn as a round tip and the grain
@@ -2703,7 +2703,31 @@ SPL_INLINE float tipCover(float2 x, TipFrame f, CarnetTipParams P, float shape, 
         if (P.grainInvert > 0.5f && P.hasGrain > 0.5f) g = 1.0f - g;
         s *= mix(1.0f, saturate(g), depth);
     }
-    return saturate(s) * f.alpha;
+    return saturate(s);
+}
+
+// The stain as light sees it: how much passes its ink (x, y, z) and how much
+// the ink's body leaves uncovered (w), each 0..1. Dabs are laid in this
+// form, as a dab hides a share of what is under it.
+SPL_INLINE float4 tipLight(float4 stain)
+{
+    return exp(-stain * f4(1.0f, 1.0f, 1.0f, INK_BODY_COVER));
+}
+
+SPL_INLINE float4 tipStain(float4 light)
+{
+    float4 l = -log(max(light, f4(1e-4f, 1e-4f, 1e-4f, 1e-4f)));
+    return f4(l.x, l.y, l.z, l.w / INK_BODY_COVER);
+}
+
+// A dab over `light`: where it covers (tipCover, 0..1), that share of the
+// way to the colour at the stroke's opacity (`ink`, the colour at full, as
+// tipLight). The next dab goes on from there, so close dabs build up to the
+// opacity and not past it; what is darker already stays.
+SPL_INLINE float4 tipLay(float4 light, float4 ink, float cover, float alpha)
+{
+    float4 full = f4(1.0f, 1.0f, 1.0f, 1.0f) - (f4(1.0f, 1.0f, 1.0f, 1.0f) - ink) * saturate(alpha);
+    return mix(light, min(light, full), saturate(cover));
 }
 
 // The inverted imported brush: its tip takes the marks it covers, by how
@@ -2716,7 +2740,7 @@ SPL_INLINE float tipEraseKeep(float cover, CarnetDab d, TipFrame f)
     if (cover <= 0.0f) return 1.0f;
     float travel = d.ds > 0.0f ? min(d.ds / (2.0f * f.r), 1.0f) : (d.travel <= 0.0f ? 1.0f : 0.0f);
     float dwell = 3.0f * max(d.dt, 0.0f);
-    return exp(-INVERT_TIP * cover * (travel + dwell));
+    return exp(-INVERT_TIP * cover * f.alpha * (travel + dwell));
 }
 
 // ---------------------------------------------------------------------------

@@ -17,9 +17,18 @@ build_and_run() {  # $1 = source tree, $2 = label
     mkdir -p "$dir"
     xcrun -sdk macosx metal -c "$1/Carnet/Shaders/Kernels.metal" -o "$dir/Carnet.air"
     xcrun -sdk macosx metallib "$dir/Carnet.air" -o "$dir/default.metallib"
-    xcrun -sdk macosx swiftc -O -import-objc-header "$1/Carnet/Engine/Carnet-Bridging-Header.h" \
-        "$1"/Carnet/Engine/*.swift "$root/harness/metal_bench/main.swift" -o "$dir/run"
-    echo "=== $2 ==="
+    # The engine's C (an older base has none); $@ becomes its objects.
+    src=$1; label=$2
+    set --
+    for c in "$src"/Carnet/Engine/*.c; do
+        [ -f "$c" ] || continue
+        o=$dir/$(basename "$c" .c).o
+        clang -O2 -c "$c" -o "$o"
+        set -- "$@" "$o"
+    done
+    xcrun -sdk macosx swiftc -O -import-objc-header "$src/Carnet/Engine/Carnet-Bridging-Header.h" \
+        "$src"/Carnet/Engine/*.swift "$root/harness/metal_bench/main.swift" "$@" -lz -o "$dir/run"
+    echo "=== $label ==="
     "$dir/run" "$dir/default.metallib"
 }
 

@@ -366,6 +366,12 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     /// Message for the UI if Metal setup failed.
     private(set) var setupError: String?
+    /// Where each stroke's seed (its brush's own form) comes from. The
+    /// harness gives its own, to draw a stroke twice alike.
+    var newSeed: () -> Float = { Float.random(in: 0..<1) }
+    /// The time edits are made at, as the Pencil's samples tell it. The
+    /// harness gives its own, which runs faster than the wall's.
+    var wallClock: () -> Double = { CACurrentMediaTime() }
 
     // Hooks for the offscreen checks and benchmarks in harness/.
     /// Called with each command buffer just before it is committed.
@@ -794,7 +800,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     func setSurface(_ s: SurfaceKind) {
         guard replay == nil else { return }
         if strokes.isActive { strokeEnded(nil) }
-        document.recordSurface(s.rawValue, time: documentTime(CACurrentMediaTime()))
+        document.recordSurface(s.rawValue, time: documentTime(wallClock()))
         // A slider's changes faster than the frames: only the newest paper is made.
         if case .surface = edits.last { edits.removeLast() }
         enqueue(.surface(s))
@@ -866,7 +872,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         cancelPiece()
         dropGuide()
         document.clear()
-        documentEpoch = CACurrentMediaTime()
+        documentEpoch = wallClock()
         enqueue(.clear)
     }
 
@@ -899,14 +905,14 @@ final class Renderer: NSObject, MTKViewDelegate {
     func setDryTime(_ seconds: Float?) {
         guard replay == nil else { return }
         if strokes.isActive { strokeEnded(nil) }
-        document.recordDryTime(seconds, time: documentTime(CACurrentMediaTime()))
+        document.recordDryTime(seconds, time: documentTime(wallClock()))
         enqueue(.dryTime(seconds))
     }
 
     func dryAll() {
         guard replay == nil, piece == nil else { return }
         if strokes.isActive { strokeEnded(nil) }
-        document.recordDry(time: documentTime(CACurrentMediaTime()))
+        document.recordDry(time: documentTime(wallClock()))
         enqueue(.dry)
     }
 
@@ -1022,7 +1028,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         let d = moveDelta(t, scale: scale)
         guard d.x != 0 || d.y != 0 else { cancelMove(); return }
         moveShift = d
-        document.recordMove(d / document.scale, time: documentTime(CACurrentMediaTime()))
+        document.recordMove(d / document.scale, time: documentTime(wallClock()))
         enqueue(.move(SIMD2<Int>(Int(d.x), Int(d.y))))
     }
 
@@ -1346,7 +1352,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         let k = document.scale
         document.recordImage(image, at: Placement(center: g.pose.center / k, scale: g.pose.scale / k,
                                                   rotation: g.pose.rotation, style: g.style),
-                             tears: g.tears, time: documentTime(CACurrentMediaTime()))
+                             tears: g.tears, time: documentTime(wallClock()))
         edits.append(.place(g, at: g.pose, torn: true))
         needsPresent = true
     }
@@ -1852,7 +1858,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         if case .lift = p.source, p.pose == p.start, p.tears.isEmpty, p.style.isPlain { cancelPiece(); return }
         piece = nil
         tearing = nil
-        let time = documentTime(CACurrentMediaTime())
+        let time = documentTime(wallClock())
         let k = document.scale
         // Cropped, it is recorded as the piece it was cut down to, whose
         // middle is the crop box's (with its frame drawn out past it, its
@@ -1929,7 +1935,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         let kept = p.crop.map { Renderer.clip(outline, to: Renderer.canvasRect(p, $0)) } ?? outline
         document.recordLift(outline: kept.map { $0 / k },
                             to: Placement(center: Renderer.contentCenter(p, at: p.start) / k, scale: 1, rotation: 0),
-                            mode: .remove, time: documentTime(CACurrentMediaTime()))
+                            mode: .remove, time: documentTime(wallClock()))
         // The lift already took the marks off the canvas; nothing is placed
         // (cropped, the marks outside the crop go back).
         if let rest = outsideCropTexture(for: p) { edits.append(.placeMasked(p, at: p.start, mask: rest)) }
@@ -2386,7 +2392,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         if strokes.isActive { strokeEnded(nil) }
         commitPiece()
         releaseGuide()
-        if replay == nil { document.elapsed = documentTime(CACurrentMediaTime()) }
+        if replay == nil { document.elapsed = documentTime(wallClock()) }
         replay = nil
         enqueue(.load(doc))
     }
@@ -2399,7 +2405,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         if strokes.isActive { strokeEnded(nil) }
         commitPiece()
         releaseGuide()
-        if replay == nil { document.elapsed = documentTime(CACurrentMediaTime()) }
+        if replay == nil { document.elapsed = documentTime(wallClock()) }
         replay = nil
         enqueue(.restore(doc, snap))
     }
@@ -2479,7 +2485,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         t.density = document.density
         // A freshly formed brush; a sponge whose pattern is kept presses the
         // same face (and outline) every time.
-        t.seed = t.kind == .sponge ? (t.keptSeed ?? Float.random(in: 0..<1)) : Float.random(in: 0..<1)
+        t.seed = t.kind == .sponge ? (t.keptSeed ?? newSeed()) : newSeed()
         if t.kind == .sponge { lastSpongeSeed = t.seed }
         beginStroke(s, tool: t)
         document.beginStroke(tool: t.recorded, sample: documentSample(s))
@@ -2841,7 +2847,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private static let replayFrame = 1.0 / 60.0
 
     private func startReplay(_ doc: StrokeDocument) {
-        let now = CACurrentMediaTime()
+        let now = wallClock()
         // Simulated times stay in the past of the live clock, so live
         // scheduling continues normally afterwards.
         let end = max(doc.elapsed, doc.duration)
@@ -2973,7 +2979,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         guard let r = replay else { return }
         replay = nil
         r.doc.resetUndoToEnd(levels: undoStack.count)
-        let now = CACurrentMediaTime()
+        let now = wallClock()
         // Ink still wet at the end of the redraw carries on drying on the
         // live clock, from where the redraw left it.
         inkTiles.shiftClock(by: now - (r.epoch + r.clock))
@@ -3102,7 +3108,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 needsPresent = true
                 if encodeRestore(cb, snap, now: now) {
                     doc.clearUndo()
-                    documentEpoch = CACurrentMediaTime() - max(doc.elapsed, doc.duration) - 1
+                    documentEpoch = wallClock() - max(doc.elapsed, doc.duration) - 1
                     onRedrawProgress?(nil)
                 } else {
                     // Could not be copied in: redraw the strokes instead.
@@ -4369,7 +4375,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     func printStamp(_ print: StampPrint) {
         guard replay == nil, canvasWidth > 0, let face = stampFaceTexture(print.face) else { return }
         if strokes.isActive { strokeEnded(nil) }
-        document.recordStamp(print, time: documentTime(CACurrentMediaTime()))
+        document.recordStamp(print, time: documentTime(wallClock()))
         enqueue(.stamp(press(print, scale: document.scale), face: face))
         needsPresent = true
     }
