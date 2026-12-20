@@ -4,18 +4,21 @@
 # Limits: the stubs declare Apple APIs from memory, so this verifies the
 # app's own code (names, types, optionals, C struct fields from
 # CarnetTypes.h) rather than the exact Apple signatures. @objc/#selector are
-# rewritten because Linux Swift has no Objective-C runtime.
+# rewritten because Linux Swift has no Objective-C runtime. It emits SIL
+# (and throws it away) rather than only type-checking, so the checks that
+# run on SIL, such as definite initialisation, run too.
 set -e
 SWIFTC=${SWIFTC:-swiftc}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 OUT=$HERE/../build/stubs
-mkdir -p "$OUT/src"
+rm -rf "$OUT/src"; mkdir -p "$OUT/src"
 mod() { "$SWIFTC" -emit-module -parse-as-library -module-name "$1" -I "$OUT" "$HERE/$1.swift" -o "$OUT/$1.swiftmodule"; }
+mod CoreGraphics; mod ImageIO; mod UniformTypeIdentifiers; mod os; mod Compression; mod CoreText
 mod Metal; mod QuartzCore; mod simd; mod UIKit; mod MetalKit; mod SwiftUI
 for f in "$ROOT"/Carnet/App/*.swift "$ROOT"/Carnet/Engine/*.swift; do
   sed -e 's/@objc //' -e 's/#selector(\([A-Za-z_]*\)\(([^)]*)\)\{0,1\})/Selector("\1")/g' "$f" > "$OUT/src/$(basename "$f")"
 done
-"$SWIFTC" -typecheck -I "$OUT" -import-objc-header "$ROOT/Carnet/Engine/Carnet-Bridging-Header.h" \
+"$SWIFTC" -wmo -emit-sil -o /dev/null -Xfrontend -solver-expression-time-threshold=120 -I "$OUT" -import-objc-header "$ROOT/Carnet/Engine/Carnet-Bridging-Header.h" \
   -Xcc -DCARNET_HARNESS -Xcc -I"$ROOT/harness" "$OUT"/src/*.swift
 echo "Swift type-check OK"

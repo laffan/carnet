@@ -5254,8 +5254,9 @@ enum PaperPresets {
     }
 
     static func hueColor(_ h: CGFloat) -> [CGFloat] {
-        let f = (h - floor(h)) * 6
-        return [abs(f - 3) - 1, 2 - abs(f - 2), 2 - abs(f - 4)].map { min(max($0, 0), 1) }
+        let f: CGFloat = (h - floor(h)) * 6
+        let r: CGFloat = abs(f - 3) - 1, g: CGFloat = 2 - abs(f - 2), b: CGFloat = 2 - abs(f - 4)
+        return [r, g, b].map { min(max($0, 0), 1) }
     }
 
     /// A small picture of the paper: its colour, its grain as speckle and
