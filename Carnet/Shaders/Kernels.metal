@@ -222,19 +222,21 @@ kernel void k_marker(constant CarnetUniforms& U                [[buffer(BUF_UNIF
 
 // ---------------------------------------------------------------------------
 // An imported brush: one threadgroup per touched tile, as k_marker. Each
-// dab stamps the tip's shape, let through by its grain (carnet::tipCover),
-// over what the dabs before it left (carnet::tipLay), and the ink goes
-// into the stain already dry.
+// dab raises the stroke's amount at the pixel (carnet::tipDab,
+// carnet::tipAmount, kept in TEX_TIP_AMOUNT across batches), and the stain
+// takes the stroke as it now shows (carnet::tipShown, carnet::tipLay), its
+// ink dry.
 // ---------------------------------------------------------------------------
-// One dab's cover at x, the brush's images sampled (no image: the round
-// tip or the stand-in grain, see carnet::tipCover).
-static float tipDabCover(float2 x, CarnetDab d, constant CarnetUniforms& U, constant CarnetTipParams& P,
+constexpr sampler tipInside(filter::linear, mip_filter::linear, address::clamp_to_edge);
+constexpr sampler tipTiled(filter::linear, mip_filter::linear, address::repeat);
+
+// One dab at x (carnet::tipDab), the brush's images sampled (no image: the
+// round tip or the stand-in grain).
+static float tipDabValue(float2 x, CarnetDab d, constant CarnetUniforms& U, constant CarnetTipParams& P,
                          texture2d<float, access::sample> shape, texture2d<float, access::sample> grain,
                          thread carnet::TipFrame& f)
 {
     // Clamped to its edge, not to zero: an inverted shape's zero is paint.
-    constexpr sampler inside(filter::linear, mip_filter::linear, address::clamp_to_edge);
-    constexpr sampler tiled(filter::linear, mip_filter::linear, address::repeat);
     CarnetTipParams tp = P;
     // Most of a tile is past any one dab: left before the tip's turn is
     // worked out.
@@ -244,10 +246,10 @@ static float tipDabCover(float2 x, CarnetDab d, constant CarnetUniforms& U, cons
     f = carnet::tipFrame(d, U.tool, tp);
     float3 l = carnet::tipLocal(x, f, tp);
     if (l.z <= 0.0f) return 0.0f;
-    float s = tp.hasShape > 0.5f ? shape.sample(inside, l.xy, level(carnet::tipShapeLevel(f, tp))).x : 1.0f;
-    float g = tp.hasGrain > 0.5f 
-        ? grain.sample(tiled, carnet::tipGrainUV(x, f, tp), level(carnet::tipGrainLevel(tp))).x : 0.5f;
-    return carnet::tipCover(x, f, tp, s, g, U.surface.resScale);
+    float s = tp.hasShape > 0.5f ? shape.sample(tipInside, l.xy, level(carnet::tipShapeLevel(f, tp))).x : 1.0f;
+    float g = tp.hasGrain > 0.5f && tp.texturized < 0.5f
+        ? grain.sample(tipTiled, carnet::tipGrainUV(x, f, tp), level(carnet::tipGrainLevel(tp))).x : 0.5f;
+    return carnet::tipDab(x, f, tp, s, g, U.surface.resScale);
 }
 
 kernel void k_tip(constant CarnetUniforms& U                [[buffer(BUF_UNIFORMS)]],
@@ -257,6 +259,7 @@ kernel void k_tip(constant CarnetUniforms& U                [[buffer(BUF_UNIFORM
                   texture2d<float, access::read_write> stain [[texture(TEX_STAIN)]],
                   texture2d<float, access::sample> shape    [[texture(TEX_TIP_SHAPE)]],
                   texture2d<float, access::sample> grain    [[texture(TEX_TIP_GRAIN)]],
+                  texture2d<uint, access::read_write> amount [[texture(TEX_TIP_AMOUNT)]],
                   uint2 tg [[threadgroup_position_in_grid]],
                   uint2 tid [[thread_position_in_threadgroup]])
 {
@@ -265,16 +268,29 @@ kernel void k_tip(constant CarnetUniforms& U                [[buffer(BUF_UNIFORM
     if (!insideCanvas(p, U)) return;
     float2 x = carnet::toF2(p) + 0.5f;
     uint2 c = carnet::toU2(p);
-    float4 st = stain.read(c);
-    float4 was = carnet::tipLight(st), light = was;
-    float4 ink = carnet::tipLight(carnet::markerStain(U.tool.color.xyz, 1.0f));
+    CarnetTipParams tp = P;
+    float was = carnet::tipAmountOf(amount.read(c).x, tp), now = was;
     carnet::TipFrame f;
     for (uint mask = bin.y; mask != 0; mask &= mask - 1u) {
-        float cover = tipDabCover(x, dabs[ctz(mask)], U, P, shape, grain, f);
-        if (cover > 0.0f) light = carnet::tipLay(light, ink, cover, f.alpha);
+        float a = tipDabValue(x, dabs[ctz(mask)], U, P, shape, grain, f);
+        if (a > 0.0f) now = carnet::tipAmount(now, a, f.transfer, tp);
     }
-    if (light.x == was.x && light.y == was.y && light.z == was.z && light.w == was.w) return;
-    stain.write(carnet::roundHalf(max(st, carnet::tipStain(light))), c);
+    if (now == was) return;
+    amount.write(uint4(carnet::tipPackAmount(now, tp)), c);
+    // A Texturized grain lies still on the paper: sampled where x is.
+    float g = 0.5f;
+    if (tp.texturized > 0.5f && tp.hasGrain > 0.5f) {
+        g = grain.sample(tipTiled, carnet::tipGrainUV(x, f, tp), level(carnet::tipGrainLevel(tp))).x;
+    } else if (tp.texturized > 0.5f) {
+        g = carnet::tipStandInGrain(x, f, tp, U.surface.resScale);
+    }
+    float opacity = saturate(tp.opacity);
+    float shownWas = opacity * carnet::tipShown(was, g, tp), shownNow = opacity * carnet::tipShown(now, g, tp);
+    if (shownNow == shownWas) return;
+    float4 st = stain.read(c);
+    float4 ink = carnet::tipLight(carnet::markerStain(U.tool.color.xyz, 1.0f));
+    float4 light = carnet::tipLay(carnet::tipLight(st), ink, shownWas, shownNow);
+    stain.write(carnet::roundHalf(carnet::tipStain(light)), c);
 }
 
 // ---------------------------------------------------------------------------
@@ -319,7 +335,7 @@ kernel void k_invert(constant CarnetUniforms& U                [[buffer(BUF_UNIF
         carnet::TipFrame f;
         for (uint mask = bin.y; mask != 0; mask &= mask - 1u) {
             CarnetDab d = dabs[ctz(mask)];
-            keep *= carnet::tipEraseKeep(tipDabCover(x, d, U, P, shape, grain, f), d, f);
+            keep *= carnet::tipEraseKeep(tipDabValue(x, d, U, P, shape, grain, f) * saturate(P.opacity), d, f);
         }
     } else {
         for (uint mask = bin.y; mask != 0; mask &= mask - 1u) {
