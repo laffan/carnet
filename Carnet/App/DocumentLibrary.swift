@@ -436,67 +436,94 @@ final class DocumentLibrary {
     /// layer a drawing of the layer's pixels placed as an image (so its
     /// marks can be painted over and moved like a pasted picture's), with
     /// its picture as it came. Main thread; the pictures are made and
-    /// written in the background. `progress` (0...1) and `completion` (the
-    /// scrap's id, nil if it could not be made) run on the main queue.
-    func importPicture(_ picture: PSDPicture, name: String, scale: Float, surface: Int,
+    /// written in the background, several layers at once as far as
+    /// `memory` (bytes the app may still take) allows. `progress` (0...1)
+    /// and `completion` (the scrap's id, nil if it could not be made) run
+    /// on the main queue.
+    func importPicture(_ picture: PSDPicture, name: String, scale: Float, surface: Int, memory: Int,
                        progress: @escaping (Double) -> Void, completion: @escaping (UUID?) -> Void) {
         let width = picture.width, height = picture.height
         let size = SIMD2<Float>(Float(width), Float(height))
         let folder = self.folder
-        // How many layers, for the progress.
-        func count(_ rows: [PSDPicture.Row]) -> Int {
-            rows.reduce(0) { $0 + ($1.folder.map { count($0.rows) } ?? 1) }
-        }
-        let total = max(count(picture.rows), 1)
+        let rowsIn = picture.rows
         DispatchQueue.global(qos: .userInitiated).async {
-            var docs: [StrokeDocument] = []
-            var done = 0
-            // Each layer: its picture written, its drawing made (not saved).
-            func make(_ rows: [PSDPicture.Row]) -> [LayerNode] {
-                rows.map { row in
-                    if let f = row.folder {
-                        return LayerNode(id: UUID(), name: row.name, isFolder: true, hidden: row.hidden,
-                                         opacity: row.opacity, expanded: f.expanded, children: make(f.rows))
-                    }
+            // The layers, top first (folders opened), made in any order.
+            var leaves: [PSDPicture.Row] = []
+            func collect(_ rows: [PSDPicture.Row]) {
+                for r in rows { if let f = r.folder { collect(f.rows) } else { leaves.append(r) } }
+            }
+            collect(rowsIn)
+            // The desk's thumbnail is made from a small picture of each.
+            let k = min(1, 512 / Double(max(width, height)))
+            let tw = max(1, Int(Double(width) * k)), th = max(1, Int(Double(height) * k))
+            var made = [(doc: StrokeDocument, small: CGImage?)?](repeating: nil, count: leaves.count)
+            let lock = NSLock()
+            var next = 0, done = 0
+            let workers = Self.importWorkers(width: width, height: height, layers: leaves.count, memory: memory)
+            DispatchQueue.concurrentPerform(iterations: workers) { _ in
+                while true {
+                    lock.lock()
+                    let i = next
+                    next += 1
+                    lock.unlock()
+                    guard i < leaves.count else { return }
+                    let row = leaves[i]
                     let doc = StrokeDocument(name: row.name.isEmpty ? "Layer" : row.name, size: size, scale: scale,
                                              surface: surface)
+                    var small: CGImage?
                     if let px = row.pixels {
                         autoreleasepool {
-                            if let whole = PSDFile.canvasPicture(px, width: width, height: height),
-                               let png = LayerPictures.png(whole) {
+                            let crop = PSDFile.croppedPicture(px, width: width, height: height)
+                            let cropPNG = crop.flatMap { LayerPictures.png($0.0) }
+                            // The layer's picture over the whole: the same PNG
+                            // when the layer covers it all.
+                            let covers = crop.map { $0.1 == 0 && $0.2 == 0 && $0.0.width == width && $0.0.height == height }
+                            let wholePNG = covers == true ? cropPNG
+                                : PSDFile.canvasPicture(px, width: width, height: height).flatMap { LayerPictures.png($0) }
+                            if let png = wholePNG {
                                 try? png.write(to: folder.appendingPathComponent("\(doc.id.uuidString).layer.png"),
                                                options: .atomic)
                             }
-                            if let crop = PSDFile.croppedPicture(px, width: width, height: height),
-                               let png = LayerPictures.png(crop.0) {
-                                let (part, x, y) = crop
+                            if let (part, x, y) = crop, let png = cropPNG {
                                 let placed = PlacedImage(data: [UInt8](png), width: part.width, height: part.height)
                                 let center = SIMD2<Float>(Float(x) + Float(part.width) / 2,
                                                           Float(y) + Float(part.height) / 2)
                                 doc.recordImage(placed, at: Placement(center: center, scale: 1, rotation: 0), time: 0)
+                                small = LayerPictures.placed(part, x: x, y: y, inWidth: width, height: height,
+                                                             scaledTo: tw, th)
                             }
                         }
                     }
-                    docs.append(doc)
+                    lock.lock()
+                    made[i] = (doc, small)
                     done += 1
-                    let share = Double(done) / Double(total)
+                    let share = Double(done) / Double(max(leaves.count, 1))
+                    lock.unlock()
                     DispatchQueue.main.async { progress(share * 0.9) }
+                }
+            }
+            // The rows again, each layer its drawing.
+            var cursor = 0
+            func build(_ rows: [PSDPicture.Row]) -> [LayerNode] {
+                rows.map { row in
+                    if let f = row.folder {
+                        return LayerNode(id: UUID(), name: row.name, isFolder: true, hidden: row.hidden,
+                                         opacity: row.opacity, expanded: f.expanded, children: build(f.rows))
+                    }
+                    let doc = made[cursor]?.doc ?? StrokeDocument(name: "Layer", size: size, scale: scale, surface: surface)
+                    cursor += 1
                     return LayerNode(id: doc.id, name: doc.name, isFolder: false, hidden: row.hidden,
                                      opacity: row.opacity)
                 }
             }
-            let rows = make(picture.rows)
+            let rows = build(rowsIn)
+            let docs = made.compactMap { $0?.doc }
+            var smalls: [UUID: CGImage] = [:]
+            for m in made { if let m = m, let small = m.small { smalls[m.doc.id] = small } }
             // The desk's thumbnail: every layer shown, flattened on white.
-            var shown: [(image: CGImage, opacity: Float)] = []
             var probe = LayerStack(id: UUID(), width: width, height: height, rows: rows, current: nil,
                                    modified: Date())
-            for l in probe.paintOrder where l.shown {
-                if let image = LayerPictures.read(folder.appendingPathComponent("\(l.id.uuidString).layer.png")) {
-                    shown.append((image, l.opacity))
-                }
-            }
-            let k = min(1, 512 / Double(max(width, height)))
-            let tw = max(1, Int(Double(width) * k)), th = max(1, Int(Double(height) * k))
+            let shown = probe.paintOrder.filter { $0.shown }.compactMap { l in smalls[l.id].map { ($0, l.opacity) } }
             let thumb = LayerPictures.image(premultiplied: LayerPictures.flatten(shown, width: tw, height: th),
                                             width: tw, height: th).flatMap { LayerPictures.jpeg($0, maxSide: 512) }
             DispatchQueue.main.async {
@@ -518,6 +545,16 @@ final class DocumentLibrary {
                 completion(scrap.id)
             }
         }
+    }
+
+    /// How many layers of a picture to make at once: one per core, as far
+    /// as `memory` allows (each takes about three copies of the whole
+    /// picture while its pictures are made), and at least one.
+    static func importWorkers(width: Int, height: Int, layers: Int, memory: Int) -> Int {
+        let each = max(width * height * 4 * 3, 1)
+        let spare = max(memory - (600 << 20), 0) / 2
+        let cores = max(ProcessInfo.processInfo.activeProcessorCount, 1)
+        return max(1, min(cores, layers, spare / each))
     }
 
     /// Remembers the layer a layered scrap was last open at.
