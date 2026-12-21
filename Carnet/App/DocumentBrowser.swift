@@ -263,19 +263,27 @@ final class DocumentBrowserViewController: UIViewController, UIContextMenuIntera
         for v in notebookViews + scrapViews.reversed() { desk.bringSubviewToFront(v) }
     }
 
-    /// A notebook's page size: inches at its dpi when it was made to a
-    /// print size, otherwise pixels.
+    /// A notebook's page size: inches (or centimetres, when it was made
+    /// in them) at its dpi when it was made to a print size, otherwise
+    /// pixels.
     private static func sizeText(_ n: DocumentLibrary.Notebook) -> String {
         if let dpi = n.dpi, dpi > 0 {
-            func inches(_ px: Float) -> String {
-                let v = px / dpi
-                return v == v.rounded() ? "\(Int(v))" : String(format: "%.2f", Double(v))
-                    .replacingOccurrences(of: "0+$", with: "", options: .regularExpression)
-            }
-            return "\(inches(n.width / 2)) × \(inches(n.height)) in at \(Int(dpi)) dpi"
+            return printText(width: n.width / 2, height: n.height, dpi: dpi, centimetres: n.centimetres == true)
         }
         let c = n.canvasSize
         return "\(c.width) × \(c.height)"
+    }
+
+    /// A print size: `width` x `height` reference pixels at `dpi`, in
+    /// inches or centimetres, with the dpi ("3 × 5 in at 300 dpi").
+    static func printText(width: Float, height: Float, dpi: Float, centimetres: Bool) -> String {
+        let k: Float = centimetres ? 2.54 : 1
+        func length(_ px: Float) -> String {
+            let v = px / dpi * k
+            return v == v.rounded() ? "\(Int(v))" : String(format: "%.2f", Double(v))
+                .replacingOccurrences(of: "0+$", with: "", options: .regularExpression)
+        }
+        return "\(length(width)) × \(length(height)) \(centimetres ? "cm" : "in") at \(Int(dpi)) dpi"
     }
 
     /// A line beside New while a drawing is being prepared (nil hides it).
@@ -1368,13 +1376,13 @@ enum NotebookCover {
 }
 
 /// Decorate: a notebook's cover, closed, to paint on in oils, with the oil
-/// brush's settings at the left (Size, Paint, Density and the Solvent) and
+/// brush's settings at the left (Size, Paint, Density and Erase) and
 /// the colour across the top, as on the canvas. The face of the cover is a
 /// canvas of its own over the leather, as many pixels across as half a
 /// page of the notebook (the closed cover is the size of one folded page),
 /// so a brush is the size on it it is on a page; the band lies over it.
-/// A double tap on the Pencil turns to the Solvent and back, as on the
-/// canvas. Clear wipes the paint; Export shares the paint alone (a
+/// A double tap on the Pencil inverts the brush (the same brush erases)
+/// and back, as on the canvas. Clear wipes the paint; Export shares the paint alone (a
 /// transparent PNG). Done keeps the paint (a transparent picture, and its
 /// strokes so it can be carried on later); Cancel leaves the cover as it was.
 final class CoverDecoratorViewController: UIViewController, UIPencilInteractionDelegate {
@@ -1516,9 +1524,9 @@ final class CoverDecoratorViewController: UIViewController, UIPencilInteractionD
             scrub.widthAnchor.constraint(equalToConstant: 64).isActive = true
             scrub.heightAnchor.constraint(equalToConstant: 48).isActive = true
         }
-        solventButton.setImage(UIImage(systemName: "drop.fill"), for: .normal)
-        solventButton.accessibilityLabel = "Solvent"
-        solventButton.accessibilityHint = "Lifts the paint off instead of laying it on."
+        solventButton.setImage(UIImage(systemName: "eraser"), for: .normal)
+        solventButton.accessibilityLabel = "Erase"
+        solventButton.accessibilityHint = "The same brush takes the paint off instead of laying it on."
         solventButton.addAction(UIAction { [weak self] _ in self?.toggleSolvent() }, for: .touchUpInside)
         solventButton.widthAnchor.constraint(equalToConstant: 64).isActive = true
         solventButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
@@ -1595,7 +1603,7 @@ final class CoverDecoratorViewController: UIViewController, UIPencilInteractionD
             // drawn under it (not shown at a print size, as a page is:
             // the cover as a whole is, see viewDidLayoutSubviews).
             r.show(.fit, scale: 1)
-            // A double tap on the Pencil turns to the Solvent and back.
+            // A double tap on the Pencil inverts the brush and back.
             let pencilTap = UIPencilInteraction()
             pencilTap.delegate = self
             c.addInteraction(pencilTap)
@@ -1699,7 +1707,8 @@ final class CoverDecoratorViewController: UIViewController, UIPencilInteractionD
 
     private func pushTool() {
         renderer?.tool = ToolState(kind: .oil, radius: oil.radius, load: oil.load, water: 0, presence: 0.5,
-                                   paintDensity: oil.density, color: Self.linear(oil.color), erase: solvent)
+                                   paintDensity: oil.density, color: Self.linear(oil.color), erase: solvent,
+                                   invert: solvent)
         onBrushChanged?(oil)
     }
 
@@ -1865,10 +1874,13 @@ final class NewCanvasViewController: UIViewController {
     static let presets: [Float] = [1, 1.5, 2, 2.5, 3]
 
     /// The name, the size in reference pixels, the canvas pixels per
-    /// reference pixel and the dots per inch: a preset keeps the screen's
-    /// size at its scale, a typed size is that many pixels at scale 1, as
-    /// is a print size (with its dpi; nil for the others).
-    var onCreate: ((String, SIMD2<Float>, Float, Float?) -> Void)?
+    /// reference pixel, the dots per inch and whether the print size was
+    /// given in centimetres: a preset keeps the screen's size at its
+    /// scale, a typed size is that many pixels at scale 1, as is a print
+    /// size (with its dpi; nil for the others).
+    var onCreate: ((String, SIMD2<Float>, Float, Float?, Bool) -> Void)?
+    /// The print size's unit last chosen, kept between launches.
+    private static let centimetresKey = "NewCanvasCentimetres"
 
     private let notebook: Bool
     /// The screen's size in pixels, landscape.
@@ -1889,6 +1901,9 @@ final class NewCanvasViewController: UIViewController {
     private let inchWidthField = UITextField()
     private let inchHeightField = UITextField()
     private let dpiField = UITextField()
+    /// The print size's unit: inches or centimetres (the dpi stays dots
+    /// per inch either way).
+    private let unitControl = UISegmentedControl(items: ["in", "cm"])
 
     init(notebook: Bool, name: String, base: SIMD2<Float>, fits: @escaping (Int, Int) -> Bool) {
         self.notebook = notebook
@@ -1967,9 +1982,15 @@ final class NewCanvasViewController: UIViewController {
         dpiField.text = "300"
         let inchTimes = UILabel()
         inchTimes.text = "×"
-        let inches = UILabel()
-        inches.text = "in"
-        inches.textColor = .secondaryLabel
+        unitControl.selectedSegmentIndex = 0
+        unitControl.accessibilityLabel = "Units"
+        unitControl.addAction(UIAction { [weak self] _ in self?.unitPicked() }, for: .valueChanged)
+        unitControl.setContentHuggingPriority(.required, for: .horizontal)
+        if UserDefaults.standard.bool(forKey: Self.centimetresKey) {
+            unitControl.selectedSegmentIndex = 1
+            inchWidthField.text = "8"
+            inchHeightField.text = "13"
+        }
         let swap = UIButton(type: .system)
         swap.setImage(UIImage(systemName: "arrow.left.arrow.right"), for: .normal)
         swap.accessibilityLabel = "Swap width and height"
@@ -1980,7 +2001,7 @@ final class NewCanvasViewController: UIViewController {
             self.inchHeightField.text = w
             self.refresh()
         }, for: .touchUpInside)
-        let inchRow = UIStackView(arrangedSubviews: [inchWidthField, inchTimes, inchHeightField, inches, swap])
+        let inchRow = UIStackView(arrangedSubviews: [inchWidthField, inchTimes, inchHeightField, unitControl, swap])
         inchRow.spacing = 8
         inchRow.alignment = .center
         let at = UILabel()
@@ -2038,26 +2059,43 @@ final class NewCanvasViewController: UIViewController {
 
     private var portrait: Bool { orientationControl.selectedSegmentIndex == 1 }
     private var printing: Bool { modeControl.selectedSegmentIndex == 1 }
+    private var centimetres: Bool { unitControl.selectedSegmentIndex == 1 }
 
     private static func number(_ field: UITextField) -> Double? {
         guard let t = field.text?.trimmingCharacters(in: .whitespaces), !t.isEmpty else { return nil }
         return Double(t.replacingOccurrences(of: ",", with: "."))
     }
 
-    /// The print size: inches across and down (a notebook's folded page),
-    /// the dpi, and the canvas in pixels (a notebook's open spread).
-    private var printSize: (inches: (Double, Double), dpi: Int, width: Int, height: Int)? {
+    /// The print size: as typed across and down (inches or centimetres; a
+    /// notebook's folded page), the dpi, and the canvas in pixels (a
+    /// notebook's open spread).
+    private var printSize: (typed: (Double, Double), dpi: Int, width: Int, height: Int)? {
         guard let w = Self.number(inchWidthField), let h = Self.number(inchHeightField),
-              let d = Self.number(dpiField), w > 0, h > 0, w <= 1000, h <= 1000, d >= 1, d <= 10000 else { return nil }
+              let d = Self.number(dpiField), w > 0, h > 0, d >= 1, d <= 10000 else { return nil }
+        let perInch = centimetres ? 2.54 : 1
+        let wi = w / perInch, hi = h / perInch
+        guard wi <= 1000, hi <= 1000 else { return nil }
         let dpi = Int(d.rounded())
-        let pw = Int((w * Double(dpi)).rounded()) * (notebook ? 2 : 1)
-        let ph = Int((h * Double(dpi)).rounded())
+        let pw = Int((wi * Double(dpi)).rounded()) * (notebook ? 2 : 1)
+        let ph = Int((hi * Double(dpi)).rounded())
         guard pw >= 16, ph >= 16 else { return nil }
         return ((w, h), dpi, pw, ph)
     }
 
     private static func inchText(_ v: Double) -> String {
         v == v.rounded() ? "\(Int(v))" : String(format: "%g", v)
+    }
+
+    /// The other unit: the sizes typed turned into it (to two decimals),
+    /// the same paper.
+    private func unitPicked() {
+        UserDefaults.standard.set(centimetres, forKey: Self.centimetresKey)
+        let k = centimetres ? 2.54 : 1 / 2.54
+        for f in [inchWidthField, inchHeightField] {
+            guard let v = Self.number(f) else { continue }
+            f.text = Self.inchText((v * k * 100).rounded() / 100)
+        }
+        refresh()
     }
 
     /// The screen's size turned the way the canvas is.
@@ -2117,7 +2155,7 @@ final class NewCanvasViewController: UIViewController {
             Self.presets.firstIndex(of: s)
         } ?? UISegmentedControl.noSegment
         guard let t = typedSize else {
-            noteLabel.text = printing ? "Width and height are inches (decimals are fine), at 1 dpi or more."
+            noteLabel.text = printing ? "Width and height are \(centimetres ? "centimetres" : "inches") (decimals are fine), at 1 dpi or more."
                 : "Width and height are whole numbers of pixels, 16 or more."
             noteLabel.textColor = .secondaryLabel
             navigationItem.rightBarButtonItem?.isEnabled = false
@@ -2130,7 +2168,7 @@ final class NewCanvasViewController: UIViewController {
             noteLabel.text = "\(t.width) × \(t.height) does not fit this iPad's memory or GPU limits."
             noteLabel.textColor = .systemRed
         } else if let p = printSize, printing {
-            let size = "\(Self.inchText(p.inches.0)) × \(Self.inchText(p.inches.1)) in at \(p.dpi) dpi"
+            let size = "\(Self.inchText(p.typed.0)) × \(Self.inchText(p.typed.1)) \(centimetres ? "cm" : "in") at \(p.dpi) dpi"
             noteLabel.text = notebook ? "Each folded page is \(size); every page's canvas is the open spread, \(t.width) × \(t.height) px."
                 : "\(size): \(t.width) × \(t.height) px."
             noteLabel.textColor = .secondaryLabel
@@ -2159,7 +2197,8 @@ final class NewCanvasViewController: UIViewController {
             scale = 1
         }
         let done = onCreate
-        dismiss(animated: true) { done?(name, size, scale, dpi) }
+        let cm = printing && centimetres
+        dismiss(animated: true) { done?(name, size, scale, dpi, cm) }
     }
 }
 

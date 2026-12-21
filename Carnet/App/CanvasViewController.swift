@@ -73,19 +73,28 @@ final class CanvasViewController: UIViewController {
     private let backgroundWell = UIColorWell()
 
     private static let toolNames: [ToolKind: String] = [.ink: "Ink brush", .pencil: "Pencil", .oil: "Oil",
-                                                        .sponge: "Sponge", .marker: "Marker"]
+                                                        .sponge: "Sponge", .marker: "Marker",
+                                                        .imported: "Imported brush"]
     /// The tools, top to bottom in the sidebar.
     private static let toolOrder: [ToolKind] = [.pencil, .ink, .marker, .oil, .sponge]
     /// The brush palette's buttons, one per tool.
     private var paletteButtons: [ToolKind: UIButton] = [:]
-    /// The other end of the current tool, picked with a double tap on the
-    /// Pencil's barrel: the pencil and the ink brush erase, the oil brush
-    /// carries solvent. Choosing a tool goes back to its drawing end.
+    /// The current tool inverted, picked with a double tap on the Pencil's
+    /// barrel: every brush, exactly as it is set, takes marks away instead
+    /// of laying them down (k_invert), whatever kind of mark they are.
+    /// Choosing a tool goes back to drawing with it.
     private var erasing = false
+    /// The brushes imported from Procreate (their menu), and the one the
+    /// imported tool paints with.
+    private let importedPanel = ImportedPanel(store: .shared, column: CanvasViewController.sidebarWidth,
+                                              width: CanvasViewController.toolButtonWidth, corner: CanvasViewController.toolCorner)
+    private var currentImportedTip: BrushTip?
+    fileprivate var pickingFile = Picking.photoshop
     private var lastPencilTap: TimeInterval = 0
-    private static let eraseSymbols: [ToolKind: String] = [.pencil: "eraser", .ink: "eraser.fill", .oil: "drop.fill"]
-    private static let eraseNames: [ToolKind: String] = [.pencil: "Pencil eraser", .ink: "Brush eraser",
-                                                         .oil: "Solvent"]
+    /// What VoiceOver calls a tool while it is inverted.
+    private static func eraseName(_ kind: ToolKind) -> String {
+        "\(toolNames[kind] ?? "Tool"), inverted to erase"
+    }
     private var canvasButton = UIButton()
     private var canvasSettings: CanvasSettingsViewController?
     /// The paper's tabs in the canvas settings, and its presets.
@@ -279,6 +288,14 @@ final class CanvasViewController: UIViewController {
     private var opening = false
     /// A Photoshop file is being read and turned into a scrap.
     private var importing = false
+    /// The card over everything while a Photoshop file comes in (nil when
+    /// none is), from the moment it arrives until it is open.
+    private var importProgress: ImportProgressView?
+    /// The scrap made of a Photoshop file is opening (its progress goes on
+    /// the card).
+    private var importOpening = false
+    /// A look for the next file sent from another app is waiting to run.
+    private var incomingRetry = false
     /// The drawing being opened was picked on the desk, which stays up
     /// (its cover and the progress over it) until the canvas is ready.
     private var revealOnOpen = false
@@ -348,6 +365,9 @@ final class CanvasViewController: UIViewController {
         // A fresh black marker (its load is how fresh: Age is 1 - load).
         .marker: ToolPrefs(radius: BrushSize.radius(ofIndex: 2, .marker), load: 0.85,
                            color: CanvasViewController.srgb(13, 14, 17)),
+        // An imported brush: its load is its Opacity.
+        .imported: ToolPrefs(radius: BrushSize.radius(ofIndex: 2, .imported), load: 1.0,
+                             color: CanvasViewController.srgb(13, 14, 17)),
     ]
 
     private static func srgb(_ r: Int, _ g: Int, _ b: Int) -> UIColor {
@@ -502,12 +522,19 @@ final class CanvasViewController: UIViewController {
         magnifier.isHidden = true
         view.addSubview(magnifier)
 
+        // Before any stroke: the engine asks here for an imported brush's
+        // shape and grain.
+        Renderer.tipImages = { ImportedBrushes.shared.images($0) }
+        buildImportedPanel()
         buildPanel()
         // The tools as they were last used.
         if let saved = ToolSettings.load() {
             for t in saved.tools { setPrefs(from: t) }
             savedToolSettings = saved
-            selectTool(ToolKind(rawValue: saved.current).flatMap { prefs[$0] == nil ? nil : $0 } ?? .ink)
+            currentImportedTip = saved.importedBrush.flatMap { ImportedBrushes.shared.tip($0) }
+            // (An imported brush deleted since is not there to select.)
+            let last = ToolKind(rawValue: saved.current) ?? .ink
+            selectTool(prefs[last] == nil || (last == .imported && currentImportedTip == nil) ? .ink : last)
         } else {
             selectTool(.ink)
         }
@@ -524,6 +551,7 @@ final class CanvasViewController: UIViewController {
         // Photoshop files sent from other apps, including one that
         // launched Carnet.
         center.addObserver(self, selector: #selector(incomingFileArrived), name: IncomingFiles.arrived, object: nil)
+        center.addObserver(self, selector: #selector(incomingFileCopying), name: IncomingFiles.copying, object: nil)
         DispatchQueue.main.async { [weak self] in self?.incomingFileArrived() }
     }
 
@@ -1039,6 +1067,9 @@ final class CanvasViewController: UIViewController {
                 rebuildColorHistory()
             }
         }
+        // (The recent brushes are kept as presets are, which can't say which
+        // imported brush it was.)
+        guard currentTool != .imported else { return }
         let brushes = Recents.adding(brush, to: recentBrushes)
         if brushes != recentBrushes {
             recentBrushes = brushes
@@ -1389,12 +1420,10 @@ final class CanvasViewController: UIViewController {
         gradeScrub.accessibilityLabel = "Pencil grade"
         gradeScrub.accessibilityHint = "Slide up for a harder, lighter lead, down for a softer, darker one."
         presenceScrub.accessibilityLabel = "Brush Presence"
-        // Six sizes, S1 to L2, a step every 24 points of slide.
-        sizeScrub.format = { BrushSize.names[BrushSize.index(ofValue: $0)] }
-        sizeScrub.snap = { Float(BrushSize.index(ofValue: $0)) / Float(BrushSize.count - 1) }
-        sizeScrub.step = 1 / Float(BrushSize.count - 1)
-        sizeScrub.travel = CGFloat(BrushSize.count - 1) * 24
-        sizeScrub.accessibilityHint = "Slide up for a larger brush, down for a smaller one: S1, S2, M1, M2, L1, L2."
+        configureSizeScrub(for: currentTool)
+        // An imported brush keeps its sliders as they are left.
+        sizeScrub.addTarget(self, action: #selector(importedSlidersSet), for: .editingDidEnd)
+        loadScrub.addTarget(self, action: #selector(importedSlidersSet), for: .editingDidEnd)
         // Dry time: how long a typical ink stroke stays wet (1 s to 2 min,
         // on a log scale), set when the finger lifts. Dry dries everything
         // now, paint included.
@@ -1539,11 +1568,12 @@ final class CanvasViewController: UIViewController {
         // The sections, one above the other, centred top to bottom in the
         // space between the top bar and the bottom of the screen. When they
         // are taller than that space, the handle slides them.
-        // Under them, the scratch paper.
-        let sidebar = UIStackView(arrangedSubviews: [palette, presetsPanel] + (scratchView.map { [$0] } ?? []))
+        // Under them, the Imported menu and the scratch paper.
+        let sidebar = UIStackView(arrangedSubviews: [palette, presetsPanel, importedPanel] + (scratchView.map { [$0] } ?? []))
         sidebar.axis = .vertical
         sidebar.spacing = 8
         sidebar.setCustomSpacing(4, after: presetsPanel)
+        sidebar.setCustomSpacing(4, after: importedPanel)
         sidebar.alignment = .leading
         sidebar.translatesAutoresizingMaskIntoConstraints = false
         // Clipped at the top bar's bottom edge, so what slides up goes out
@@ -1650,7 +1680,13 @@ final class CanvasViewController: UIViewController {
             // paper under it), from its top, but never so low that the
             // handle goes off the bottom.
             let content = sidebar.bounds.height
-            want = clampedSidebarOffset(areaTop + max(0, (area.layoutFrame.height - content) / 2))
+            var y = areaTop + max(0, (area.layoutFrame.height - content) / 2)
+            // High enough to show an imported brush's settings, which are
+            // the lowest (off the bottom of a small iPad held sideways).
+            if toolTray.isDescendant(of: importedPanel) {
+                y = min(y, area.layoutFrame.maxY - sidebarClip.frame.minY - importedPanel.frame.maxY)
+            }
+            want = clampedSidebarOffset(y)
         }
         if abs(top.constant - want) > 0.5 { top.constant = want }
     }
@@ -1734,7 +1770,7 @@ final class CanvasViewController: UIViewController {
             guard let b = paletteButtons[kind], let p = prefs[kind] else { continue }
             let pick = ToolArt.pick(kind, width: markWidth(radius: p.radius))
             let on = brushActive && kind == currentTool
-            let flipped = on && erasing && Self.eraseSymbols[kind] != nil
+            let flipped = on && erasing
             items.append((b, ToolArt.name(kind, index: pick.index),
                           kind == .sponge ? nil : Self.srgb(p.color),
                           flipped, on, pick.scale, look(kind, p)))
@@ -2162,8 +2198,8 @@ final class CanvasViewController: UIViewController {
 
     private func saveToolSettings() {
         let settings = ToolSettings(current: currentTool.rawValue,
-                                    tools: Self.toolOrder.compactMap { preset(of: $0) },
-                                    order: sidebarOrder)
+                                    tools: (Self.toolOrder + [.imported]).compactMap { preset(of: $0) },
+                                    order: sidebarOrder, importedBrush: currentImportedTip?.id)
         guard settings != savedToolSettings else { return }
         settings.save()
         savedToolSettings = settings
@@ -2512,12 +2548,19 @@ final class CanvasViewController: UIViewController {
         rebuildPresets()
         placeTray()
         updateToolPalette()
+        if kind == .imported { takeImportedSliders() }
         guard let p = prefs[kind] else { return }
-        sizeScrub.value = BrushSize.value(ofRadius: p.radius, kind)
-        loadScrub.title = kind == .oil ? "Paint" : kind == .sponge ? "Absorb" : kind == .marker ? "Age" : "Load"
+        configureSizeScrub(for: kind)
+        loadScrub.title = kind == .oil ? "Paint" : kind == .sponge ? "Absorb" : kind == .marker ? "Age" : kind == .imported ? "Opacity" : "Load"
         loadScrub.accessibilityHint = kind == .marker
             ? "Slide up for an older marker, whose line streaks, down for a fresh one." : nil
-        loadScrub.value = kind == .marker ? 1 - p.load : p.load
+        if kind == .imported, let e = currentImportedTip.flatMap({ ImportedBrushes.shared.entry($0.id) }) {
+            sizeScrub.value = e.sizeSlider
+            loadScrub.value = e.opacitySlider
+        } else {
+            sizeScrub.value = BrushSize.value(ofRadius: p.radius, kind)
+            loadScrub.value = kind == .marker ? 1 - p.load : p.load
+        }
         waterScrub.value = p.water
         presenceScrub.value = p.presence
         densityScrub.value = p.paintDensity
@@ -2548,7 +2591,8 @@ final class CanvasViewController: UIViewController {
         dryButton.isHidden = kind != .ink
         stampScrub.isHidden = brush
         inkScrub.isHidden = brush
-        addPresetButton.isHidden = !brush
+        // (Presets can't say which imported brush they are of.)
+        addPresetButton.isHidden = !brush || kind == .imported
         // The sponge has no colour; the colour stays in place, dimmed.
         let colourless = kind == .sponge
         for c in [colorWell, colorStrip, saturationScrub] as [UIControl] {
@@ -2610,6 +2654,8 @@ final class CanvasViewController: UIViewController {
             owner = optionsCollapsed ? nil : stampButton
         } else if brushActive && !optionsCollapsed {
             owner = paletteButtons[currentTool]
+            // An imported brush's settings go under its menu.
+            if currentTool == .imported { importedPanel.place(toolTray, tuck: Self.trayTuck) }
         } else {
             owner = nil
         }
@@ -2903,10 +2949,11 @@ final class CanvasViewController: UIViewController {
                           presence: p.presence, paintDensity: p.paintDensity,
                           color: Self.linear(p.color), shape: p.shape,
                           soluble: currentTool == .pencil && p.soluble,
-                          erase: erasing && Self.eraseSymbols[currentTool] != nil,
+                          erase: erasing,
                           hardness: currentTool == .pencil ? p.hardness : nil,
-                          chisel: currentTool == .marker && p.chisel)
+                          chisel: currentTool == .marker && p.chisel, invert: erasing)
         t.keptSeed = currentTool == .sponge ? p.keptSeed : nil
+        if currentTool == .imported { t.tip = currentImportedTip }
         renderer?.tool = t
         // The scratch paper paints with the same tool.
         scratchRenderer?.tool = t
@@ -2948,24 +2995,25 @@ final class CanvasViewController: UIViewController {
             if let kind {
                 // The selected tool's picture turns round while its other
                 // end is in use (see refreshToolArt).
-                let reversed = erasing && kind == currentTool && Self.eraseSymbols[kind] != nil
-                b.accessibilityLabel = reversed ? Self.eraseNames[kind] : Self.toolNames[kind]
+                let reversed = erasing && kind == currentTool
+                b.accessibilityLabel = reversed ? Self.eraseName(kind) : Self.toolNames[kind]
                 b.largeContentTitle = b.accessibilityLabel
             }
         }
+        importedPanel.show(currentImportedTip, active: brushActive && currentTool == .imported, erasing: erasing)
         refreshToolArt()
     }
 
-    /// The double tap on the Pencil: switch the current tool between its
-    /// drawing end and its eraser (or solvent). Taps while drawing, in the
-    /// move tool or with a tool that has no other end are ignored, as is
-    /// the double tap when the system setting says to ignore it.
+    /// The double tap on the Pencil: inverts the current brush, so the same
+    /// brush with the same settings erases, and back. Taps in the move tool
+    /// (or any mode that isn't a brush) are ignored, as is the double tap
+    /// when the system setting says to ignore it.
     fileprivate func pencilDoubleTapped() {
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastPencilTap > 0.2 else { return }   // one tap, reported twice
         lastPencilTap = now
         guard UIPencilInteraction.preferredTapAction != .ignore,
-              brushActive, Self.eraseSymbols[currentTool] != nil else { return }
+              brushActive else { return }
         erasing.toggle()
         updateToolPalette()
         pushTool()
@@ -2991,17 +3039,71 @@ final class CanvasViewController: UIViewController {
 
     @objc private func sizeChanged() {
         guard var p = prefs[currentTool] else { return }
-        p.radius = BrushSize.radius(ofIndex: BrushSize.index(ofValue: sizeScrub.value), currentTool)
+        if currentTool == .imported, let e = currentImportedTip.flatMap({ ImportedBrushes.shared.entry($0.id) }) {
+            p.radius = BrushTip.diameter(slider: sizeScrub.value, settings: e.settings) / 2
+            // A dual brush's second brush has a size slider of its own.
+            if let s = e.second {
+                currentImportedTip?.second?.sizeScale = BrushTip.secondScale(slider: sizeScrub.value, first: e.settings,
+                                                                             second: s.settings)
+            }
+        } else {
+            p.radius = BrushSize.radius(ofIndex: BrushSize.index(ofValue: sizeScrub.value), currentTool)
+        }
         prefs[currentTool] = p
         pushTool()
     }
 
     @objc private func loadChanged() {
         guard var p = prefs[currentTool] else { return }
-        // The marker's scrub is its Age.
-        p.load = currentTool == .marker ? 1 - loadScrub.value : loadScrub.value
+        if currentTool == .imported, let e = currentImportedTip.flatMap({ ImportedBrushes.shared.entry($0.id) }) {
+            p.load = BrushTip.opacityLoad(slider: loadScrub.value, settings: e.settings)
+        } else {
+            // The marker's scrub is its Age.
+            p.load = currentTool == .marker ? 1 - loadScrub.value : loadScrub.value
+        }
         prefs[currentTool] = p
         pushTool()
+    }
+
+    /// The Size control: the six sizes, or for an imported brush
+    /// Procreate's slider, 1% to 100% of the way from the brush's smallest
+    /// size to its largest.
+    private func configureSizeScrub(for kind: ToolKind) {
+        if kind == .imported {
+            sizeScrub.format = { "\(Int((max($0, 0.01) * 100).rounded()))%" }
+            sizeScrub.snap = nil
+            sizeScrub.step = 0.01
+            sizeScrub.travel = 220
+            sizeScrub.accessibilityHint = "Slide up for a larger brush, down for a smaller one, as in Procreate."
+        } else {
+            // Six sizes, S1 to L2, a step every 24 points of slide.
+            sizeScrub.format = { BrushSize.names[BrushSize.index(ofValue: $0)] }
+            sizeScrub.snap = { Float(BrushSize.index(ofValue: $0)) / Float(BrushSize.count - 1) }
+            sizeScrub.step = 1 / Float(BrushSize.count - 1)
+            sizeScrub.travel = CGFloat(BrushSize.count - 1) * 24
+            sizeScrub.accessibilityHint = "Slide up for a larger brush, down for a smaller one: S1, S2, M1, M2, L1, L2."
+        }
+    }
+
+    /// The imported brush in hand draws at its own sliders' size and
+    /// opacity (each brush keeps its own, as in Procreate).
+    private func takeImportedSliders() {
+        guard let tip = currentImportedTip, let e = ImportedBrushes.shared.entry(tip.id),
+              var p = prefs[.imported] else { return }
+        p.radius = BrushTip.diameter(slider: e.sizeSlider, settings: e.settings) / 2
+        p.load = BrushTip.opacityLoad(slider: e.opacitySlider, settings: e.settings)
+        if let s = e.second {
+            currentImportedTip?.second?.sizeScale = BrushTip.secondScale(slider: e.sizeSlider, first: e.settings,
+                                                                         second: s.settings)
+        }
+        prefs[.imported] = p
+    }
+
+    /// A slide of an imported brush's Size or Opacity ended: the brush
+    /// keeps them.
+    @objc private func importedSlidersSet() {
+        guard currentTool == .imported, let tip = currentImportedTip else { return }
+        ImportedBrushes.shared.setSliders(tip.id, size: sizeScrub.value, opacity: loadScrub.value)
     }
 
     @objc private func presenceChanged() {
@@ -3141,6 +3243,7 @@ final class CanvasViewController: UIViewController {
         let page = notebook != nil
         canvasLabel.text = "Now \(size.width) × \(size.height) px. A scale starts a new, blank canvas."
         if page {
+            canvasDiagram.centimetres = notebook?.centimetres == true
             canvasDiagram.dpi = notebook?.dpi
             canvasDiagram.canvas = size
         }
@@ -3214,6 +3317,14 @@ final class CanvasViewController: UIViewController {
         progressStack?.isHidden = stripOpening != nil
         layersButton.isEnabled = !busy
         if revealOnOpen, let p = p { browser?.setLoadingProgress(p) }
+        if importOpening {
+            if let p = p {
+                importProgress?.show(.opening, p)
+            } else {
+                importOpening = false
+                hideImportProgress()
+            }
+        }
         pageStrip.isUserInteractionEnabled = !busy
         applyPageLimits()
     }
@@ -3272,6 +3383,7 @@ final class CanvasViewController: UIViewController {
             browser = b
         }
         view.bringSubviewToFront(b.view)
+        if let card = importProgress { view.bringSubviewToFront(card) }
         b.endLoading()
         b.refresh()
         b.view.isHidden = false
@@ -3515,26 +3627,27 @@ final class CanvasViewController: UIViewController {
                                             base: base) { [weak self] w, h in
             self?.canvasFits(width: w, height: h) ?? false
         }
-        sheet.onCreate = { [weak self] name, size, scale, dpi in
-            self?.create(notebook: notebook, name: name, size: size, scale: scale, dpi: dpi)
+        sheet.onCreate = { [weak self] name, size, scale, dpi, centimetres in
+            self?.create(notebook: notebook, name: name, size: size, scale: scale, dpi: dpi, centimetres: centimetres)
         }
         let nav = UINavigationController(rootViewController: sheet)
         nav.modalPresentationStyle = .formSheet
         present(nav, animated: true)
     }
 
-    private func create(notebook: Bool, name: String, size: SIMD2<Float>, scale: Float, dpi: Float?) {
+    private func create(notebook: Bool, name: String, size: SIMD2<Float>, scale: Float, dpi: Float?,
+                        centimetres: Bool) {
         guard let r = renderer, !opening else { return }
         hideBrowser()
         finishPlacing(apply: true)
         autosave(force: true)
         if notebook {
             let n = library.createNotebook(name: name.isEmpty ? library.nextName("Notebook") : name,
-                                           size: size, scale: scale, dpi: dpi)
+                                           size: size, scale: scale, dpi: dpi, centimetres: centimetres)
             addPage(to: n)
         } else {
             let doc = r.newDocument(scale: scale, name: name.isEmpty ? library.nextName() : name, size: size)
-            library.save(doc, dpi: dpi)
+            library.save(doc, dpi: dpi, centimetres: centimetres)
             afterLoad()
         }
     }
@@ -4019,7 +4132,7 @@ final class CanvasViewController: UIViewController {
         if asNew {
             autosave(force: true)
             // The region keeps its print size (its reference pixels are the page's).
-            library.save(cropped, dpi: library.dpi(of: doc.id))
+            library.save(cropped, dpi: library.dpi(of: doc.id), centimetres: library.entry(doc.id)?.centimetres == true)
         } else {
             replaceCurrentDocument(with: cropped)
         }
@@ -4654,10 +4767,157 @@ final class CanvasViewController: UIViewController {
         openDocument(next)
     }
 
+    // MARK: - Imported brushes
+
+    /// What the document picker up now is for (its delegate is the same).
+    fileprivate enum Picking { case photoshop, brushes, brushLibrary }
+
+    /// The Imported menu (see ImportedPanel), above the scratch paper.
+    private func buildImportedPanel() {
+        importedPanel.onSelect = { [weak self] id in self?.selectImported(id) }
+        importedPanel.onImport = { [weak self] in self?.askImportBrushes() }
+        importedPanel.onAddLibrary = { [weak self] in self?.askBrushLibrary() }
+        importedPanel.onDelete = { [weak self] id in self?.askDeleteBrush(id) }
+        NotificationCenter.default.addObserver(self, selector: #selector(importedBrushesChanged(_:)),
+                                               name: ImportedBrushes.didChange, object: nil)
+    }
+
+    /// Takes up an imported brush, its settings showing.
+    private func selectImported(_ id: String) {
+        guard let tip = ImportedBrushes.shared.tip(id) else { return }
+        currentImportedTip = tip
+        optionsCollapsed = false
+        selectTool(.imported)
+        renderer?.prepareTip(id)
+        scratchRenderer?.prepareTip(id)
+    }
+
+    /// Brushes were imported or deleted, or found their images (those under
+    /// "ids"): they are read again, and the one in hand follows. Strokes
+    /// already drawn stay as they were drawn.
+    @objc private func importedBrushesChanged(_ note: Notification) {
+        for id in note.userInfo?["ids"] as? [String] ?? [] {
+            renderer?.forgetTip(id)
+            scratchRenderer?.forgetTip(id)
+        }
+        if let tip = currentImportedTip {
+            currentImportedTip = ImportedBrushes.shared.tip(tip.id)
+            if currentTool == .imported {
+                if currentImportedTip == nil { selectTool(.ink) } else { pushTool() }
+            }
+        }
+        updateToolPalette()
+    }
+
+    private func askImportBrushes() {
+        // By extension: on an iPad with Procreate the types are its own.
+        let types = ["brush", "brushset"].compactMap { UTType(filenameExtension: $0) }
+        pick(.brushes, UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true), several: true)
+    }
+
+    private func askBrushLibrary() {
+        pick(.brushLibrary, UIDocumentPickerViewController(forOpeningContentTypes: [.folder]), several: false)
+    }
+
+    private func pick(_ what: Picking, _ picker: UIDocumentPickerViewController, several: Bool) {
+        guard presentedViewController == nil, !importing else { return }
+        pickingFile = what
+        picker.delegate = self
+        picker.allowsMultipleSelection = several
+        present(picker, animated: true)
+    }
+
+    private func askDeleteBrush(_ id: String) {
+        guard let tip = ImportedBrushes.shared.tip(id), presentedViewController == nil else { return }
+        let alert = UIAlertController(title: "Delete “\(tip.name)”?",
+                                      message: "Drawings made with it redraw its strokes with a plain round tip.",
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { _ in ImportedBrushes.shared.delete(id) })
+        present(alert, animated: true)
+    }
+
+    /// Imports brush files (the app's own copies, removed once read) and
+    /// takes up the first brush of them. `names`: the files' own names.
+    fileprivate func importBrushes(at urls: [URL], names: [String]? = nil) {
+        guard !importing else {
+            for u in urls { try? FileManager.default.removeItem(at: u) }
+            return
+        }
+        importing = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var tips: [BrushTip] = []
+            var failed: [String] = []
+            for (i, url) in urls.enumerated() {
+                let name = names?[i] ?? url.lastPathComponent
+                do {
+                    tips += try ImportedBrushes.shared.import(url, source: name)
+                } catch {
+                    failed.append("“\(name)”: \(error.localizedDescription)")
+                }
+                try? FileManager.default.removeItem(at: url)
+            }
+            DispatchQueue.main.async { self?.finishBrushImport(tips, failed: failed) }
+        }
+    }
+
+    private func finishBrushImport(_ tips: [BrushTip], failed: [String]) {
+        importing = false
+        hideImportProgress()
+        if let first = tips.first {
+            // The drawing may be on the desk: the brush waits in hand.
+            selectImported(first.id)
+            let lacking = tips.contains { ImportedPanel.lacking(ImportedBrushes.shared.entry($0.id)) != nil }
+            BriefNote.show((tips.count == 1 ? "Imported “\(first.name)”" : "Imported \(tips.count) brushes")
+                           + (lacking ? "\nSome textures are missing: tap the brush, then Add Texture Library…" : ""), in: view)
+        }
+        if !failed.isEmpty {
+            showMessage("Could not import", failed.prefix(4).joined(separator: "\n")
+                        + (failed.count > 4 ? "\nand \(failed.count - 4) more." : ""))
+        } else {
+            incomingFileArrived()
+        }
+    }
+
+    /// Copies the folder of Procreate's images the user chose into the app.
+    fileprivate func addBrushLibrary(_ folder: URL) {
+        guard !importing else { return }
+        importing = true
+        let name = folder.lastPathComponent
+        showImportProgress(name, .library, 0)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var shown = Date.distantPast
+            let result = Result {
+                try ImportedBrushes.shared.addLibrary(folder) { share in
+                    let now = Date()
+                    guard now.timeIntervalSince(shown) > 0.1 else { return }
+                    shown = now
+                    DispatchQueue.main.async { self?.importProgress?.show(.library, share) }
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.importing = false
+                self.hideImportProgress()
+                switch result {
+                case .success(let n):
+                    let store = ImportedBrushes.shared
+                    let still = store.all().filter { ImportedPanel.lacking(store.entry($0.id)) != nil }.count
+                    BriefNote.show("Added \(n) images" + (still > 0 ? "\n\(still) imported brush\(still == 1 ? "" : "es") still lack\(still == 1 ? "s" : "") one" : ""),
+                                   in: self.view)
+                    self.incomingFileArrived()
+                case .failure(let error):
+                    self.showMessage("Could not add the library", error.localizedDescription)
+                }
+            }
+        }
+    }
+
     // MARK: - Importing Photoshop files
 
     private func askImportPhotoshop() {
         guard presentedViewController == nil, !opening else { return }
+        pickingFile = .photoshop
         var types = [UTType("com.adobe.photoshop-image"), UTType(filenameExtension: "psd"),
                      UTType(filenameExtension: "psb")].compactMap { $0 }
         if types.isEmpty { types = [.image] }
@@ -4668,12 +4928,28 @@ final class CanvasViewController: UIViewController {
     }
 
     /// Imports the files other apps have sent, one at a time, once
-    /// nothing else is opening or importing.
+    /// nothing else is opening or importing. The card with the progress
+    /// shows from the moment one arrives, while it is still copied in.
     @objc private func incomingFileArrived() {
-        guard IncomingFiles.pending.first != nil else { return }
+        guard let first = IncomingFiles.pending.first else {
+            // Another window took it: its card here is over.
+            if !importing { hideImportProgress() }
+            return
+        }
+        guard first.ready else {
+            // Its copy tells when it is in (`IncomingFiles.arrived` again).
+            if !importing { showImportProgress(first.name, .copying, first.copied) }
+            return
+        }
         // (Nor while a message is up: the next file waits for it to be read.)
         guard renderer != nil, !opening, !importing, !(presentedViewController is UIAlertController) else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.incomingFileArrived() }
+            if !importing { showImportProgress(first.name, .waiting, 0) }
+            guard !incomingRetry else { return }
+            incomingRetry = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.incomingRetry = false
+                self?.incomingFileArrived()
+            }
             return
         }
         guard let item = IncomingFiles.take() else { return }
@@ -4683,19 +4959,60 @@ final class CanvasViewController: UIViewController {
         // of opening it.
         if presentedViewController != nil { dismiss(animated: false) }
         guard let copy = item.copy else {
+            hideImportProgress()
             showMessage("Could not import", "Carnet could not read “\(shown)”."
                         + (item.failure.map { " \($0)" } ?? ""))
             incomingFileArrived()
             return
         }
+        if item.ext == "brush" || item.ext == "brushset" {
+            importBrushes(at: [copy], names: [shown])
+            return
+        }
         // Known by its first bytes, not its name.
         guard IncomingFiles.isPhotoshop(copy) else {
             try? FileManager.default.removeItem(at: copy)
-            showMessage("Could not import", "“\(shown)” is not a Photoshop file. Carnet opens Photoshop files (.psd) from other apps.")
+            hideImportProgress()
+            showMessage("Could not import", "“\(shown)” is not a Photoshop file or a Procreate brush. Carnet opens Photoshop files (.psd) and Procreate brushes (.brush, .brushset) from other apps.")
             incomingFileArrived()
             return
         }
         importPhotoshop(at: copy, name: item.name, removeAfter: true)
+    }
+
+    /// A file from another app is being copied in: its share on the card.
+    @objc private func incomingFileCopying() {
+        guard !importing, let first = IncomingFiles.pending.first, !first.ready else { return }
+        showImportProgress(first.name, .copying, first.copied)
+    }
+
+    /// Shows the import card (made for `name` if it is not up, or is up
+    /// for another file) at `step`, `share` of the way through it.
+    private func showImportProgress(_ name: String, _ step: ImportProgressView.Step, _ share: Double) {
+        if let card = importProgress, card.name != name {
+            card.removeFromSuperview()
+            importProgress = nil
+        }
+        let card: ImportProgressView
+        if let existing = importProgress {
+            card = existing
+        } else {
+            card = ImportProgressView(name: name)
+            card.frame = view.bounds
+            card.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            card.alpha = 0
+            view.addSubview(card)
+            UIView.animate(withDuration: 0.15) { card.alpha = 1 }
+            importProgress = card
+        }
+        view.bringSubviewToFront(card)
+        card.show(step, share)
+    }
+
+    private func hideImportProgress() {
+        guard let card = importProgress else { return }
+        importProgress = nil
+        UIView.animate(withDuration: 0.2, animations: { card.alpha = 0 }) { _ in card.removeFromSuperview() }
     }
 
     /// iPadOS hands Carnet a copy of a shared file in Documents/Inbox;
@@ -4718,10 +5035,14 @@ final class CanvasViewController: UIViewController {
         }
         importing = true
         let name = name ?? url.deletingPathExtension().lastPathComponent
-        browser?.setBusy("Reading \(name)")
+        showImportProgress(name, .reading, 0)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let access = url.startAccessingSecurityScopedResource()
-            let result = Result { try PSDFile.read(try Data(contentsOf: url, options: .mappedIfSafe)) }
+            let result = Result {
+                try PSDFile.read(try Data(contentsOf: url, options: .mappedIfSafe)) { share in
+                    DispatchQueue.main.async { self?.importProgress?.show(.reading, share) }
+                }
+            }
             if access { url.stopAccessingSecurityScopedResource() }
             if removeAfter { try? FileManager.default.removeItem(at: url) }
             Self.removeInboxCopy(url)
@@ -4736,7 +5057,7 @@ final class CanvasViewController: UIViewController {
             picture = p
         case .failure(let error):
             importing = false
-            browser?.setBusy(nil)
+            hideImportProgress()
             var reason = "The file could not be read."
             if case PSDFile.Failure.unreadable(let why)? = error as? PSDFile.Failure, !why.isEmpty { reason = why }
             if case PSDFile.Failure.tooLarge? = error as? PSDFile.Failure {
@@ -4753,20 +5074,28 @@ final class CanvasViewController: UIViewController {
             if canvasFits(width: c.width, height: c.height) { break }
             scale *= 0.8
         }
+        let hadBlendModes = picture.hadBlendModes
+        importProgress?.show(.layers, 0)
         library.importPicture(picture, name: name.isEmpty ? library.nextName() : name, scale: scale,
-                              surface: SurfaceKind.flat.rawValue, progress: { [weak self] p in
-            self?.browser?.setBusy(String(format: "Importing %.0f%%", p * 100))
+                              surface: SurfaceKind.flat.rawValue, memory: availableMemory, progress: { [weak self] p in
+            self?.importProgress?.show(.layers, p)
         }, completion: { [weak self] id in
             guard let self = self else { return }
             self.importing = false
-            self.browser?.setBusy(nil)
             self.browser?.refresh()
             guard let id = id else {
+                self.hideImportProgress()
                 self.showMessage("Could not import", "The file holds no layers Carnet can read.")
                 return
             }
+            // Its opening goes on the card too, which goes once it is open.
+            self.importOpening = true
             self.browserOpen(id)
-            if picture.hadBlendModes {
+            if !self.opening {
+                self.importOpening = false
+                self.hideImportProgress()
+            }
+            if hadBlendModes {
                 self.showMessage("Blend modes shown as Normal",
                                  "Some layers in this file use a blend mode other than Normal. Carnet shows them as Normal, and writes them as Normal when it exports.")
             }
@@ -5254,8 +5583,9 @@ enum PaperPresets {
     }
 
     static func hueColor(_ h: CGFloat) -> [CGFloat] {
-        let f = (h - floor(h)) * 6
-        return [abs(f - 3) - 1, 2 - abs(f - 2), 2 - abs(f - 4)].map { min(max($0, 0), 1) }
+        let f: CGFloat = (h - floor(h)) * 6
+        let r: CGFloat = abs(f - 3) - 1, g: CGFloat = 2 - abs(f - 2), b: CGFloat = 2 - abs(f - 4)
+        return [r, g, b].map { min(max($0, 0), 1) }
     }
 
     /// A small picture of the paper: its colour, its grain as speckle and
@@ -5699,6 +6029,9 @@ private final class CanvasDiagramView: UIView {
     var canvas = (width: 1, height: 1) { didSet { update() } }
     /// Dots per inch (nil: no print size, so pixels only).
     var dpi: Float? { didSet { update() } }
+    /// The print size is shown in centimetres rather than inches.
+    var centimetres = false { didSet { update() } }
+    private var unit: String { centimetres ? "cm" : "in" }
 
     private static let height: CGFloat = 220
 
@@ -5714,7 +6047,7 @@ private final class CanvasDiagramView: UIView {
 
     private func inches(_ px: Int) -> String? {
         guard let d = dpi, d > 0 else { return nil }
-        let v = Double(px) / Double(d)
+        let v = Double(px) / Double(d) * (centimetres ? 2.54 : 1)
         let t = v == v.rounded() ? "\(Int(v))" : String(format: "%.2f", v)
             .replacingOccurrences(of: "\\.?0+$", with: "", options: .regularExpression)
         return t
@@ -5723,11 +6056,11 @@ private final class CanvasDiagramView: UIView {
     private func size(_ w: Int, _ h: Int) -> (px: String, inch: String?) {
         let px = "\(w) × \(h) px"
         guard let iw = inches(w), let ih = inches(h) else { return (px, nil) }
-        return (px, "\(iw) × \(ih) in")
+        return (px, "\(iw) × \(ih) \(unit)")
     }
 
     private func length(_ px: Int) -> String {
-        inches(px).map { "\(px) px · \($0) in" } ?? "\(px) px"
+        inches(px).map { "\(px) px · \($0) \(unit)" } ?? "\(px) px"
     }
 
     private func update() {
@@ -6020,6 +6353,13 @@ final class BarView: UIView {
 
 extension CanvasViewController: UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let what = pickingFile
+        pickingFile = .photoshop
+        switch what {
+        case .brushes: importBrushes(at: urls); return
+        case .brushLibrary: if let folder = urls.first { addBrushLibrary(folder) }; return
+        case .photoshop: break
+        }
         guard let url = urls.first else { return }
         importPhotoshop(at: url)
     }
@@ -6045,5 +6385,105 @@ final class ThumbProgressView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         fill.frame = CGRect(x: 0, y: 0, width: bounds.width * min(max(progress, 0), 1), height: bounds.height)
+    }
+}
+
+/// A card over everything while a Photoshop file comes in: its name, the
+/// step it is at and one bar for the whole import (copying the file in,
+/// reading it, making its layers, opening it). The bar never goes back.
+/// It takes the touches under it meanwhile.
+final class ImportProgressView: UIView {
+    enum Step {
+        case copying, waiting, reading, layers, opening
+        /// Procreate's library (ImportedBrushes.addLibrary), the whole bar.
+        case library
+
+        /// The part of the bar the step fills.
+        var range: ClosedRange<Double> {
+            switch self {
+            case .copying: return 0...0.1
+            case .waiting: return 0.1...0.1
+            case .reading: return 0.1...0.4
+            case .layers: return 0.4...0.9
+            case .opening: return 0.9...1
+            case .library: return 0...1
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .copying: return "Copying the file"
+            case .waiting: return "Waiting to import"
+            case .reading: return "Reading its layers"
+            case .layers: return "Making the layers"
+            case .opening: return "Opening"
+            case .library: return "Copying the images"
+            }
+        }
+    }
+
+    private(set) var step: Step = .copying
+    /// The file's name, as shown.
+    let name: String
+    private let card = UIView()
+    private let nameLabel = UILabel()
+    private let stepLabel = UILabel()
+    private let percentLabel = UILabel()
+    private let bar = UIProgressView(progressViewStyle: .default)
+    private var shown: Double = 0
+
+    init(name: String) {
+        self.name = name
+        super.init(frame: .zero)
+        backgroundColor = UIColor(white: 0, alpha: 0.45)
+        card.backgroundColor = UIColor(white: 0.13, alpha: 0.96)
+        card.layer.cornerRadius = 14
+        card.layer.cornerCurve = .continuous
+        card.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(card)
+        nameLabel.text = "Importing “\(name)”"
+        nameLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        nameLabel.textColor = .white
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        stepLabel.font = .systemFont(ofSize: 15)
+        stepLabel.textColor = UIColor(white: 0.75, alpha: 1)
+        percentLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular)
+        percentLabel.textColor = UIColor(white: 0.75, alpha: 1)
+        percentLabel.textAlignment = .right
+        bar.progressTintColor = .white
+        bar.trackTintColor = UIColor(white: 1, alpha: 0.2)
+        let line = UIStackView(arrangedSubviews: [stepLabel, percentLabel])
+        line.spacing = 12
+        let stack = UIStackView(arrangedSubviews: [nameLabel, line, bar])
+        stack.axis = .vertical
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            card.centerXAnchor.constraint(equalTo: centerXAnchor),
+            card.centerYAnchor.constraint(equalTo: centerYAnchor),
+            card.widthAnchor.constraint(equalToConstant: 360),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 18),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -20),
+        ])
+        isAccessibilityElement = true
+        accessibilityTraits = .updatesFrequently
+        show(.copying, 0)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// At `step`, `share` (0...1) of the way through it.
+    func show(_ step: Step, _ share: Double) {
+        self.step = step
+        let r = step.range
+        shown = max(shown, r.lowerBound + (r.upperBound - r.lowerBound) * min(max(share, 0), 1))
+        stepLabel.text = step.title
+        percentLabel.text = String(format: "%.0f%%", shown * 100)
+        bar.setProgress(Float(shown), animated: false)
+        accessibilityLabel = "\(nameLabel.text ?? ""), \(step.title)"
+        accessibilityValue = percentLabel.text
     }
 }

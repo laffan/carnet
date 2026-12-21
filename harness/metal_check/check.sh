@@ -6,8 +6,9 @@ out=harness/build/metal_check
 mkdir -p "$out"
 xcrun -sdk macosx metal -c Carnet/Shaders/Kernels.metal -o "$out/Carnet.air"
 xcrun -sdk macosx metallib "$out/Carnet.air" -o "$out/default.metallib"
+for c in Carnet/Engine/*.c; do clang -O2 -c "$c" -o "$out/$(basename "$c" .c).o"; done
 xcrun -sdk macosx swiftc -O -import-objc-header Carnet/Engine/Carnet-Bridging-Header.h \
-    Carnet/Engine/*.swift harness/metal_check/main.swift -o "$out/run"
+    Carnet/Engine/*.swift harness/metal_check/main.swift "$out"/*.o -lz -o "$out/run"
 "$out/run" "$out/default.metallib"
 # Cost of scripted strokes, compared with the commit before the ink rework.
 harness/metal_bench/bench.sh

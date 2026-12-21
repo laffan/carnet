@@ -2,3 +2,5 @@
 #include "../Shaders/CarnetTypes.h"
 // Photoshop files read and written in C (LayeredScrap.swift).
 #include "PSDCodec.h"
+// Procreate brush files read in C (ImportedBrushes.swift).
+#include "BrushCodec.h"
