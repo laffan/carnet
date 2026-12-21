@@ -107,6 +107,15 @@ Tex4 checker(int n, int cell)
 
 float density(const Engine& e, int x, int y) { return e.stain.read(x, y).x; }
 
+// The density a stroke of `colour` leaves on bare paper where it covers
+// `k`: mixed in the display's values, as Procreate lays it (tipLay).
+float laidStain(float3 colour, float k)
+{
+    float ink = tipLight(markerStain(colour, 1.0f)).x;
+    float l = srgbToLinear(1.0f + (linearToSrgb(ink) - 1.0f) * k);
+    return -std::log(std::max(l, 1e-4f));
+}
+
 // How many pixels across (along a column, or a row with `rows`) hold ink.
 int extent(const Engine& e, int at, int from, int to, bool rows = false)
 {
@@ -146,7 +155,7 @@ void roundAndOpacity()
     Engine e;
     setup(e, 160, 64, 10);
     e.tip(stroke(f2(20, 32), f2(140, 32), 1.0f, full));
-    float solid = markerStain(e.U.tool.color.xyz, 1.0f).x;
+    float solid = laidStain(e.U.tool.color.xyz, 1.0f);
     check(std::abs(density(e, 80, 32) - solid) < 0.02f * solid, "a round tip lays the ink's full density on its line");
     int across = extent(e, 80, 0, 64);
     check(across >= 18 && across <= 22, "and is as wide as the tip");
@@ -158,13 +167,13 @@ void roundAndOpacity()
     h.tipParams.opacity = 0.5f;
     auto s = stroke(f2(20, 32), f2(140, 32), 1.0f, full);
     h.tip(s);
-    float half = markerStain(h.U.tool.color.xyz, 0.5f).x;
+    float half = laidStain(h.U.tool.color.xyz, 0.5f);
     check(std::abs(density(h, 80, 32) - half) < 0.02f * half, "at half opacity, half the cover");
     h.tip(stroke(f2(140, 33), f2(20, 33), 1.0f, full));
     check(std::abs(density(h, 80, 32) - half) < 0.02f * half, "the stroke going back over itself does not build past its opacity");
     nextStroke(h);
     h.tip(stroke(f2(140, 33), f2(20, 33), 1.0f, full));
-    float twice = markerStain(h.U.tool.color.xyz, 0.75f).x;
+    float twice = laidStain(h.U.tool.color.xyz, 0.75f);
     check(std::abs(density(h, 80, 32) - twice) < 0.02f * twice, "a second stroke covers half of what is left");
 
     // Size and opacity follow pressure.
@@ -262,11 +271,11 @@ void grain()
     d.tipParams.grainSize = f2(32, 32);
     d.tipParams.grainScale = 1;
     d.tip(tap(f2(84, 40)));
-    float half = markerStain(d.U.tool.color.xyz, 0.5f).x;
+    float half = laidStain(d.U.tool.color.xyz, 0.5f);
     check(std::abs(density(d, 84, 36) - half) < 0.05f * half, "half depth: the grain's dark lets half of a dab through");
     // The next dab covers half of what that left.
     d.tip(tap(f2(84, 40)));
-    float two = markerStain(d.U.tool.color.xyz, 0.75f).x;
+    float two = laidStain(d.U.tool.color.xyz, 0.75f);
     check(std::abs(density(d, 84, 36) - two) < 0.05f * two, "and the next dab builds on it");
 
     // A stroke's dabs build up to its opacity and stop there, however they
@@ -285,7 +294,7 @@ void grain()
     b.tip(all);
     for (size_t i = 0; i < all.size(); i += 7)
         c.tip(std::vector<CarnetDab>(all.begin() + i, all.begin() + std::min(i + 7, all.size())));
-    float cap = markerStain(b.U.tool.color.xyz, 0.6f).x, most = 0, apart = 0;
+    float cap = laidStain(b.U.tool.color.xyz, 0.6f), most = 0, apart = 0;
     for (int y = 10; y < 70; ++y)
         for (int x = 10; x < 190; ++x) {
             most = std::max(most, density(b, x, y));
@@ -302,7 +311,7 @@ void grain()
     s.tipParams.grainDepth = 1;
     s.tip(stroke(f2(20, 40), f2(180, 40), 1.0f, full));
     int empty = 0, solid = 0;
-    float full1 = markerStain(s.U.tool.color.xyz, 1.0f).x;
+    float full1 = laidStain(s.U.tool.color.xyz, 1.0f);
     for (int y = 34; y < 46; ++y)
         for (int x = 60; x < 140; ++x) {
             float v = density(s, x, y);
@@ -347,23 +356,32 @@ void largeImages()
         if (std::abs(y - 40) > 6) rim = std::max(rim, density(e, 100, y));
     check(rim == 0.0f, "and leaves no outline of its square");
 
-    // Single-pixel checks drawn at a quarter size average to their mean:
-    // an even tone, not the moire of picking one pixel in four.
-    Engine g;
-    setup(g, 200, 80, 18);
-    g.tipGrain = checker(512, 1);
-    g.tipParams.hasGrain = 1;
-    g.tipParams.grainDepth = 1;
-    g.tipParams.grainSize = f2(512, 512);
-    g.tipParams.grainScale = 0.23f;
-    g.tip(tap(f2(100, 40)));
-    float lo = 1e9f, hi = 0;
-    for (int y = 34; y < 46; ++y)
-        for (int x = 92; x < 108; ++x) { lo = std::min(lo, density(g, x, y)); hi = std::max(hi, density(g, x, y)); }
-    float half = markerStain(g.U.tool.color.xyz, 0.5f).x;
-    std::printf("     fine grain drawn small: %.3f to %.3f, half cover %.3f\n", lo, hi, half);
-    check(hi - lo < 0.1f * half && std::abs(0.5f * (lo + hi) - half) < 0.1f * half,
-          "a fine grain drawn small is an even tone");
+    // Single-pixel checks drawn at a quarter size. A Texturized grain,
+    // sampled once where each pixel lies, averages to its mean: an even
+    // tone, not the moire of picking one pixel in four. A Moving grain is
+    // sampled at full size, as Procreate does, and keeps its contrast.
+    for (int moving = 0; moving < 2; ++moving) {
+        Engine g;
+        setup(g, 200, 80, 18);
+        g.tipGrain = checker(512, 1);
+        g.tipParams.hasGrain = 1;
+        g.tipParams.grainDepth = 1;
+        g.tipParams.texturized = moving ? 0.0f : 1.0f;
+        g.tipParams.grainSize = f2(512, 512);
+        g.tipParams.grainScale = 0.23f;
+        g.tip(tap(f2(100, 40)));
+        float lo = 1e9f, hi = 0;
+        for (int y = 34; y < 46; ++y)
+            for (int x = 92; x < 108; ++x) { lo = std::min(lo, density(g, x, y)); hi = std::max(hi, density(g, x, y)); }
+        float half = laidStain(g.U.tool.color.xyz, 0.5f);
+        std::printf("     fine grain drawn small (%s): %.3f to %.3f, half cover %.3f\n",
+                    moving ? "moving" : "texturized", lo, hi, half);
+        if (moving)
+            check(hi - lo > 0.5f * half, "a fine Moving grain drawn small keeps its contrast");
+        else
+            check(hi - lo < 0.1f * half && std::abs(0.5f * (lo + hi) - half) < 0.1f * half,
+                  "a fine Texturized grain drawn small is an even tone");
+    }
 }
 
 // Procreate's own arithmetic, as its shaders have it.
@@ -446,7 +464,7 @@ void buildUp()
     g.tipParams.flow = 0.4f;
     g.tip(stroke(f2(20, 40), f2(180, 40), 1.0f, full));
     g.tip(stroke(f2(180, 41), f2(20, 41), 1.0f, full));
-    float glaze = markerStain(g.U.tool.color.xyz, 0.4f).x;
+    float glaze = laidStain(g.U.tool.color.xyz, 0.4f);
     check(std::abs(density(g, 100, 40) - glaze) < 0.03f * glaze, "a glaze stroke holds at its flow, gone over or not");
 
     Engine w;

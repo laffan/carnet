@@ -2633,7 +2633,12 @@ SPL_INLINE TipFrame tipFrame(CarnetDab d, CarnetToolParams T, CarnetTipParams P)
     f.r = max(T.radius * size, 0.5f);
     uint h = tipHash(d);
     float heading = atan2(d.dir.y, d.dir.x);
-    float lean = length(d.azimuth) > 1e-3f ? atan2(d.azimuth.y, d.azimuth.x) : heading;
+    // Azimuth: the shape turns with the Pencil's lean a quarter turn on
+    // from the stroke's frame, as Procreate lays it (the same hand gives a
+    // flat tip across both down and sideways strokes there, as the user's
+    // strokes in both apps showed; a tip that follows the stroke lies along
+    // it, as Meander's dashes do in its preview).
+    float lean = length(d.azimuth) > 1e-3f ? atan2(d.azimuth.y, d.azimuth.x) + 1.5707963f : heading;
     float a = P.angle + (P.azimuth > 0.5f ? lean : clamp(P.rotation, -1.0f, 1.0f) * heading)
             + saturate(P.scatter) * 3.14159265f * (2.0f * h01(h) - 1.0f);
     f.ax = f2(cos(a), sin(a));
@@ -2692,9 +2697,14 @@ SPL_INLINE float tipShapeLevel(TipFrame f, CarnetTipParams P)
     return max(log2(across / max(2.0f * f.r, 1.0f)), 0.0f);
 }
 
+// A Moving grain is sampled at full size, as Procreate does: averaged
+// down, a fine grain turns flat grey, and blends such as Linear Burn,
+// which only let its light through, then take nearly all of it (the
+// close dabs smooth what it picks at). A Texturized grain, sampled once
+// where each pixel lies, is averaged down.
 SPL_INLINE float tipGrainLevel(CarnetTipParams P)
 {
-    return max(-log2(max(P.grainScale, 0.01f)), 0.0f);
+    return P.texturized > 0.5f ? max(-log2(max(P.grainScale, 0.01f)), 0.0f) : 0.0f;
 }
 
 // The stand-in grain (no image): paper-scale specks, about half light and
@@ -2843,15 +2853,22 @@ SPL_INLINE float4 tipStain(float4 light)
 
 // The stroke laid over `light` (as tipLight) as it shows more: from
 // covering `was` (the stroke's opacity times tipShown, before these dabs)
-// to `now`, of `ink` (the colour at full, as tipLight). Light is mixed
-// from what was there before the stroke towards the ink, and that is
-// worked back out, so the result is the same however the dabs come. A
-// channel the ink is lighter in is left: the ink does not lighten.
+// to `now`, of `ink` (the colour at full, as tipLight). What was there
+// before the stroke is mixed towards the ink, and that is worked back
+// out, so the result is the same however the dabs come. The mix is in
+// the display's values (sRGB), not in light, as Procreate lays a stroke
+// (its brushes' blendGammaCorrect is off): black at 92% leaves 8% of the
+// paper's value, near black, where 8% of its light would show mid grey.
+// A channel the ink is lighter in is left: the ink does not lighten.
 SPL_INLINE float4 tipLay(float4 light, float4 ink, float was, float now)
 {
     if (now == was) return light;
     float ratio = (1.0f - saturate(now)) / (1.0f - min(was, 0.999f));
-    float4 laid = min(ink + (light - ink) * ratio, f4(1.0f, 1.0f, 1.0f, 1.0f));
+    float3 l = linearToSrgb(min(max(light.xyz, f3(0.0f, 0.0f, 0.0f)), f3(1.0f, 1.0f, 1.0f)));
+    float3 k = linearToSrgb(min(max(ink.xyz, f3(0.0f, 0.0f, 0.0f)), f3(1.0f, 1.0f, 1.0f)));
+    float3 mixed = srgbToLinear(min(max(k + (l - k) * ratio, f3(0.0f, 0.0f, 0.0f)), f3(1.0f, 1.0f, 1.0f)));
+    float body = min(ink.w + (light.w - ink.w) * ratio, 1.0f);
+    float4 laid = f4(mixed.x, mixed.y, mixed.z, body);
     return f4(ink.x > light.x ? light.x : laid.x, ink.y > light.y ? light.y : laid.y,
               ink.z > light.z ? light.z : laid.z, ink.w > light.w ? light.w : laid.w);
 }
