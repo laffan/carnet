@@ -42,6 +42,13 @@ final class CanvasView: MTKView {
     /// The Pencil marks nothing here (the scratch paper, while the move,
     /// cut or stamp tool is in use).
     var drawingDisabled = false
+    /// A finger draws as the Pencil does (the Import Brush sheet's paper,
+    /// to try a brush without one).
+    var fingerDraws = false
+    /// No recognizer on a view that holds this one may take its touches (the
+    /// Import Brush sheet's paper: the sheet's pull-down pan took a stroke and
+    /// dragged the sheet).
+    var keepsTouches = false
     /// Laid out (its size may have changed).
     var onLayout: (() -> Void)?
 
@@ -124,6 +131,11 @@ final class CanvasView: MTKView {
         fatalError("init(coder:) is not used")
     }
 
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if keepsTouches, isBelow(g) { return false }
+        return super.gestureRecognizerShouldBegin(g)
+    }
+
     private func accepts(_ t: UITouch) -> Bool {
         if stampMode || drawingDisabled { return false }
         #if targetEnvironment(simulator)
@@ -131,7 +143,8 @@ final class CanvasView: MTKView {
         #else
         // The move tool also takes a finger, or a mouse or trackpad click
         // (an indirect pointer, as the app supports indirect input).
-        return t.type == .pencil || ((moveMode || cutMode) && (t.type == .direct || t.type == .indirectPointer))
+        return t.type == .pencil || (fingerDraws && t.type == .direct)
+            || ((moveMode || cutMode) && (t.type == .direct || t.type == .indirectPointer))
         #endif
     }
 
