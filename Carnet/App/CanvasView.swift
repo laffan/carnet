@@ -42,6 +42,9 @@ final class CanvasView: MTKView {
     /// The Pencil marks nothing here (the scratch paper, while the move,
     /// cut or stamp tool is in use).
     var drawingDisabled = false
+    /// A finger draws as the Pencil does (the Import Brush sheet's paper,
+    /// to try a brush without one).
+    var fingerDraws = false
     /// Laid out (its size may have changed).
     var onLayout: (() -> Void)?
 
@@ -131,7 +134,8 @@ final class CanvasView: MTKView {
         #else
         // The move tool also takes a finger, or a mouse or trackpad click
         // (an indirect pointer, as the app supports indirect input).
-        return t.type == .pencil || ((moveMode || cutMode) && (t.type == .direct || t.type == .indirectPointer))
+        return t.type == .pencil || (fingerDraws && t.type == .direct)
+            || ((moveMode || cutMode) && (t.type == .direct || t.type == .indirectPointer))
         #endif
     }
 
