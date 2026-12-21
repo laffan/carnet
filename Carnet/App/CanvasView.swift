@@ -45,6 +45,10 @@ final class CanvasView: MTKView {
     /// A finger draws as the Pencil does (the Import Brush sheet's paper,
     /// to try a brush without one).
     var fingerDraws = false
+    /// No recognizer on a view that holds this one may take its touches (the
+    /// Import Brush sheet's paper: the sheet's pull-down pan took a stroke and
+    /// dragged the sheet).
+    var keepsTouches = false
     /// Laid out (its size may have changed).
     var onLayout: (() -> Void)?
 
@@ -125,6 +129,11 @@ final class CanvasView: MTKView {
 
     required init(coder: NSCoder) {
         fatalError("init(coder:) is not used")
+    }
+
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if keepsTouches, isBelow(g) { return false }
+        return super.gestureRecognizerShouldBegin(g)
     }
 
     private func accepts(_ t: UITouch) -> Bool {
