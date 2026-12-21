@@ -234,6 +234,8 @@ float Engine::tipDabValue(float2 x, const CarnetDab& d, TipFrame& f) const
     float s = tipParams.hasShape > 0.5f ? sampleLevel(tipShapeMips, f2(l.x, l.y), tipShapeLevel(f, tipParams), false).x : 1.0f;
     float g = tipParams.hasGrain > 0.5f && tipParams.texturized < 0.5f
         ? sampleLevel(tipGrainMips, tipGrainUV(x, f, tipParams), tipGrainLevel(tipParams), true).x : 0.5f;
+    if ((tipParams.dynamics < 2 || tipParams.dualMode == 1) && tipParams.wetMix > 0 && tipParams.hasGrain > 0.5f && tipParams.texturized < 0.5f && tipParams.grainMovement > 0)
+        g = tipWetGrain(g, sampleLevel(tipGrainMips, tipPaperUV(x, tipParams), 0, true).x, tipParams);
     return tipDab(x, f, tipParams, s, g, U.surface.resScale);
 }
 
@@ -243,7 +245,7 @@ void Engine::tip(const std::vector<CarnetDab>& dabs)
     makeTipMips();
     if (tipAmount.size() != size_t(W) * H) tipAmount.assign(size_t(W) * H, 0u);
     float reach = tipDabReach();
-    float4 ink = tipLight(markerStain(U.tool.color.xyz, 1.0f));
+    float4 ink = tipInk(U.tool.color.xyz, tipParams);
     float opacity = saturate(tipParams.opacity);
     Rect r = dabRect(dabs, reach);
     #pragma omp parallel for schedule(dynamic, 4)

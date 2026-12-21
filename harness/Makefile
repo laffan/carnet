@@ -124,7 +124,7 @@ LIBRARY_TEST_SRC := ../Carnet/App/ImportedBrushes.swift ../Carnet/Engine/BrushTi
 
 $(BUILD)/library_test: library_test/main.swift $(LIBRARY_TEST_SRC) $(BRUSH_SRC) | $(BUILD)
 	clang -O2 -c ../Carnet/Engine/BrushCodec.c -o $(BUILD)/BrushCodec.o
-	$(SWIFTC) -O -import-objc-header ../Carnet/Engine/BrushCodec.h $(LIBRARY_TEST_SRC) library_test/main.swift \
+	$(SWIFTC) -O -D BRUSH_HARNESS -import-objc-header ../Carnet/Engine/BrushCodec.h $(LIBRARY_TEST_SRC) library_test/main.swift \
 	    $(BUILD)/BrushCodec.o -lz -o $@
 
 library: $(BUILD)/library_test
@@ -138,7 +138,7 @@ METAL_ENGINE := $(wildcard ../Carnet/Engine/*.swift)
 
 $(BUILD)/tip_preview: tip_preview/main.swift ../Carnet/App/ImportedBrushes.swift $(METAL_ENGINE) $(BRUSH_SRC) | $(BUILD)
 	clang -O2 -c ../Carnet/Engine/BrushCodec.c -o $(BUILD)/BrushCodec.o
-	xcrun -sdk macosx swiftc -O -suppress-warnings -import-objc-header ../Carnet/Engine/Carnet-Bridging-Header.h \
+	xcrun -sdk macosx swiftc -O -D BRUSH_HARNESS -suppress-warnings -import-objc-header ../Carnet/Engine/Carnet-Bridging-Header.h \
 	    $(METAL_ENGINE) ../Carnet/App/ImportedBrushes.swift tip_preview/main.swift $(BUILD)/BrushCodec.o -lz -o $@
 
 $(BUILD)/default.metallib: $(wildcard $(SHADERS)/*) | $(BUILD)
