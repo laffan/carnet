@@ -524,6 +524,63 @@ void procreateMath()
     float4 a = tipLay(under, ink, 0.0f, 0.3f), b = tipLay(a, ink, 0.3f, 0.8f), c = tipLay(under, ink, 0.0f, 0.8f);
     check(std::abs(b.x - c.x) < 1e-4f && std::abs(b.y - c.y) < 1e-4f, "laid in steps or at once, the same");
     check(near(b.z, under.z), "ink lighter than what is under it does not lighten it");
+    // Repeated wet bristles and deep Colour Dodge grain, including old recordings.
+    {
+        CarnetToolParams tool{};
+        tool.radius = 10;
+        CarnetDab dab{};
+        dab.dir = f2(1, 0);
+        dab.pressure = dab.dt = 1;
+        dab.reservoir = 0.25f;
+        CarnetTipParams q = roundTip();
+        q.dynamics = 5;
+        q.hasShape = q.hasGrain = q.dabOpacity = 1;
+        q.grainDepth = 0.85f;
+        q.dualMode = CARNET_TIP_NORMAL;
+        q.wetMix = 0.66f;
+        q.grainBrightness = 0.75f;
+        auto light = tipFrame(dab, tool, q);
+        dab.reservoir = 1;
+        auto firm = tipFrame(dab, tool, q);
+        check(light.transfer > 0 && light.transfer < firm.transfer && firm.transfer < 1,
+              "pressure raises wet bristle flow without flooding the grain");
+        auto relief = [&](TipFrame frame) {
+            return tipDab(frame.c, frame, q, 1, 0.9f, 1) - tipDab(frame.c, frame, q, 1, 0.3f, 1);
+        };
+        check(relief(firm) > 0.4f, "raw grain survives clipped Multiply brightness");
+        float paper = tipWetGrain(0.2f, 0.9f, q);
+        q.texturized = 1;
+        check(near(tipFrame(dab, tool, q).transfer, 1), "stationary grain keeps full flow");
+        q.texturized = 0;
+        q.dynamics = 4;
+        check(paper > tipWetGrain(0.2f, 0.9f, q), "wet bristles keep more of the paper texture");
+        auto old = tipFrame(dab, tool, q);
+        check(near(old.transfer, 1) && near(relief(old), 0), "version 4 keeps wet grain and flow");
+        q.dynamics = 5;
+        q.secondPass = q.maxTransfer = 1;
+        check(near(tipFrame(dab, tool, q).transfer, 1), "wet glaze keeps full flow");
+
+        q.secondPass = q.maxTransfer = q.wetMix = 0;
+        q.dualMode = CARNET_TIP_DODGE;
+        q.speedFull = 4500;
+        q.speedOpacity = q.depthMinimum = 0.9f;
+        q.grainDepth = 1;
+        q.grainBlend = 8;
+        auto slow = tipFrame(dab, tool, q);
+        dab.speed = 5000;
+        auto fast = tipFrame(dab, tool, q);
+        check(fast.depth > 0.98f && fast.transfer < slow.transfer, "fast Linear Burn keeps paper gaps");
+        q.depthMinimum = 0;
+        check(near(tipFrame(dab, tool, q).transfer, 1), "shallow grain keeps full flow");
+        q.depthMinimum = 0.9f;
+        q.secondPass = 1;
+        q.grainBlend = 20;
+        auto mask = tipFrame(dab, tool, q);
+        check(mask.depth > 0.98f && mask.transfer < 1, "Hard Mix mask preserves grain");
+        q.dynamics = 4;
+        auto original = tipFrame(dab, tool, q);
+        check(near(original.depth, 0.9f) && near(original.transfer, 1), "version 4 keeps original Colour Dodge");
+    }
     // Bleed: light pressure lets only the shape's light through.
     P = roundTip();
     P.bleedPressure = 1;
