@@ -13,6 +13,7 @@
 		3A2C9E7F1B5D4C6E8F0A1B33 /* ReplayCropOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B3DAF801C6E5D7F9A1B2C44 /* ReplayCropOverlayView.swift */; };
 		7E1A2B3C4D5E6F708192A3B4 /* ToolSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D5FC1A23E806F9B1C3D4E66 /* ToolSidebar.swift */; };
 		0C16FF748F8AB79D0D3B6595 /* ActiveTray.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22DE8F9EAF37F87CD1704C7F /* ActiveTray.swift */; };
+		B28D6F1CA4E35079C1D3F6E2 /* ActiveSets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17C5E0B93D24F68B0C2E5D1 /* ActiveSets.swift */; };
 		439B288BF2D7AD22A4C56BC6 /* Palettes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27539E5890BCA659235A438 /* Palettes.swift */; };
 		72F241DAAF5938DA5588EED6 /* ImportedBrushes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DCB657200A564B9C643BE30 /* ImportedBrushes.swift */; };
 		72340B6F66B0E99B0F5DD66A /* ImportBrushSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 462C99EF4A4AAADECE84C10E /* ImportBrushSheet.swift */; };
@@ -45,6 +46,7 @@
 		4B3DAF801C6E5D7F9A1B2C44 /* ReplayCropOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReplayCropOverlayView.swift"; sourceTree = "<group>"; };
 		6D5FC1A23E806F9B1C3D4E66 /* ToolSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ToolSidebar.swift"; sourceTree = "<group>"; };
 		22DE8F9EAF37F87CD1704C7F /* ActiveTray.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ActiveTray.swift"; sourceTree = "<group>"; };
+		A17C5E0B93D24F68B0C2E5D1 /* ActiveSets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ActiveSets.swift"; sourceTree = "<group>"; };
 		C27539E5890BCA659235A438 /* Palettes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Palettes.swift"; sourceTree = "<group>"; };
 		0DCB657200A564B9C643BE30 /* ImportedBrushes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ImportedBrushes.swift"; sourceTree = "<group>"; };
 		462C99EF4A4AAADECE84C10E /* ImportBrushSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ImportBrushSheet.swift"; sourceTree = "<group>"; };
@@ -127,6 +129,7 @@
 				4B3DAF801C6E5D7F9A1B2C44 /* ReplayCropOverlayView.swift */,
 				6D5FC1A23E806F9B1C3D4E66 /* ToolSidebar.swift */,
 				22DE8F9EAF37F87CD1704C7F /* ActiveTray.swift */,
+				A17C5E0B93D24F68B0C2E5D1 /* ActiveSets.swift */,
 				C27539E5890BCA659235A438 /* Palettes.swift */,
 				0DCB657200A564B9C643BE30 /* ImportedBrushes.swift */,
 				462C99EF4A4AAADECE84C10E /* ImportBrushSheet.swift */,
@@ -248,6 +251,7 @@
 				3A2C9E7F1B5D4C6E8F0A1B33 /* ReplayCropOverlayView.swift in Sources */,
 				7E1A2B3C4D5E6F708192A3B4 /* ToolSidebar.swift in Sources */,
 				0C16FF748F8AB79D0D3B6595 /* ActiveTray.swift in Sources */,
+				B28D6F1CA4E35079C1D3F6E2 /* ActiveSets.swift in Sources */,
 				439B288BF2D7AD22A4C56BC6 /* Palettes.swift in Sources */,
 				72F241DAAF5938DA5588EED6 /* ImportedBrushes.swift in Sources */,
 				72340B6F66B0E99B0F5DD66A /* ImportBrushSheet.swift in Sources */,
