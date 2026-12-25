@@ -89,9 +89,11 @@
 #define TEX_BRUSH_INK_OUT 15
 #define TEX_LEAD        16  // rgb = optical density of the pencil colour laid here, a = share of the
                             // lodged ink a drying edge left that water can still lift
-#define TEX_BRUSH_LEAD_IN  17  // sponge: rgb = density of the graphite it carries, a = graphite amount
+#define TEX_BRUSH_LEAD_IN  17  // sponge only: rgb = density of the graphite it carries, a = graphite amount
 #define TEX_BRUSH_LEAD_OUT 18
-#define TEX_SOLUBLE     19  // r = share of the pencil laid here that water can dissolve (water-soluble leads)
+#define TEX_SOLUBLE     19  // r = share of the pencil laid here that water can dissolve (water-soluble leads);
+                            // below zero, minus the part of the stain a wet film has just left here, which a
+                            // sponge can still lift while the paper is damp (carnet::spongeLift)
 #define TEX_SHIFT_SRC   20  // k_shiftLayer: a copy of one layer as it was before the move
 #define TEX_SHIFT_DST   21  // k_shiftLayer: that layer, moved
 // A piece floating over the canvas (lifted with the scissors, or a pasted
@@ -155,7 +157,10 @@
 // k_oilBrushLoad / k_oilBrush / k_oilCanvas modes (CarnetUniforms.flags)
 #define CARNET_EXCHANGE_OIL  0   // oil brush: paint + carried ink
 #define CARNET_EXCHANGE_INK  1   // ink brush: mixes wet ink, drags wet paint
-#define CARNET_EXCHANGE_SPONGE 2 // sponge: smears wet ink and paint, smudges pencil
+
+// k_spongeSoak modes (CarnetUniforms.flags), at the start of each stroke
+#define CARNET_SPONGE_SOAK   0   // what the sponge holds soaks through it
+#define CARNET_SPONGE_RINSE  1   // it starts clean
 
 // k_composite modes (CarnetUniforms.flags)
 #define CARNET_COMPOSITE_VIEW   0   // on the current paper

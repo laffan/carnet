@@ -11,6 +11,7 @@
 #   make tips      your own brushes drawn by the iPad's renderer, on a Mac
 #   make pencil    a test sheet of the pencil's grades (build/out)
 #   make stamp     a test sheet of rubber stamp prints (build/out)
+#   make sponge    the sponge on each medium (build/out)
 #   make run       build everything, render all scenarios on all surfaces
 #                  into build/out/*.png
 #
@@ -25,7 +26,7 @@ BUILD    := build
 SCENARIOS := ink wash pencil oil mixed interact blend
 SURFACES  := 0 1 2
 
-.PHONY: all check test run clean psd brush library tips pencil stamp
+.PHONY: all check test run clean psd brush library tips pencil stamp sponge
 
 all: $(BUILD)/run $(BUILD)/strokegen
 
@@ -84,6 +85,17 @@ stamp: $(BUILD)/stamp_preview
 	mkdir -p $(BUILD)/out
 	python3 stamp_faces.py $(BUILD)/out
 	for sf in 0 1 2; do $(BUILD)/stamp_preview $(BUILD)/out $$sf || exit 1; done
+	python3 topng.py $(BUILD)/out
+
+$(BUILD)/sponge_preview: sponge_preview.cpp engine.cpp engine.h $(SHADERS)/CarnetCore.h $(SHADERS)/CarnetCompat.h $(SHADERS)/CarnetTypes.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) sponge_preview.cpp engine.cpp -o $@
+
+# The sponge on wet ink, wet paint, marker and pencil, on cold-press and
+# smooth paper: build/out/sponge_*.png
+sponge: $(BUILD)/sponge_preview
+	mkdir -p $(BUILD)/out
+	$(BUILD)/sponge_preview $(BUILD)/out 2
+	$(BUILD)/sponge_preview $(BUILD)/out 0
 	python3 topng.py $(BUILD)/out
 
 $(BUILD)/stroke_test: stroke_test/main.swift $(STROKE_TEST_SRC) | $(BUILD)

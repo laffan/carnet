@@ -51,6 +51,9 @@ struct ToolState {
     /// Sponge: a pattern to keep (the seed of the stroke it came from);
     /// nil gives every press a new one.
     var keptSeed: Float?
+    /// Sponge: the stroke starts with what the sponge held after the last
+    /// one; otherwise it starts clean. Set when a stroke begins.
+    var carries = false
     /// An imported brush's tip (kind .imported).
     var tip: BrushTip?
     /// Linear-light RGB.
@@ -126,7 +129,7 @@ struct ToolState {
                      paintDensity: paintDensity, color: color, seed: seed, shape: shape,
                      soluble: kind == .pencil && soluble, erase: erases,
                      hardness: kind == .pencil ? hardness : nil, chisel: kind == .marker && chisel, invert: inverts,
-                     tip: kind == .imported ? tip : nil)
+                     tip: kind == .imported ? tip : nil, carries: carries)
     }
 
     init(kind: ToolKind, radius: Float, load: Float, water: Float = 0, presence: Float = 0.5,
@@ -158,6 +161,7 @@ struct ToolState {
                   invert: r.invert)
         // An imported brush redraws with the tip it was drawn with.
         tip = r.kind == .imported ? r.tip : nil
+        carries = r.carries
     }
 }
 
@@ -431,9 +435,14 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var brushB: MTLTexture!
     private var brushInkA: MTLTexture!
     private var brushInkB: MTLTexture!
-    // Graphite the sponge carries (rgb density, a amount).
-    private var brushLeadA: MTLTexture!
-    private var brushLeadB: MTLTexture!
+    // What the sponge holds, from stroke to stroke: paint (as brushA), ink
+    // and water (as brushInkA) and graphite (rgb density, a amount).
+    private var spongeA: MTLTexture!
+    private var spongeB: MTLTexture!
+    private var spongeInkA: MTLTexture!
+    private var spongeInkB: MTLTexture!
+    private var spongeLeadA: MTLTexture!
+    private var spongeLeadB: MTLTexture!
     // Coarse ink grid (CARNET_INK_COARSE px per cell).
     private var coarseW = 0
     private var coarseH = 0
@@ -453,8 +462,16 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// Tiles a water-soluble pencil has drawn on: an ink brush that
     /// reaches them works the pencil it dissolves (the brush exchange).
     private var solubleTiles = TileSet(capacity: 0)
-    // The sponge has reached paint this stroke, so it may lay some down.
+    /// The sponge has been used since it was last rinsed, so the next
+    /// stroke starts with what it holds. Main thread.
+    private(set) var spongeHolds = false { didSet { if spongeHolds != oldValue { onSpongeChanged?() } } }
+    /// Called when the sponge is first used after a rinse, and when it is
+    /// rinsed (main thread).
+    var onSpongeChanged: (() -> Void)?
+    // It has reached paint since then, so it may lay some down.
     private var spongeCarriesPaint = false
+    /// Times it has been rinsed: Undo doesn't put back what was rinsed out.
+    private var spongeRinses = 0
     private var blockGrid: CanvasTiles!
     private var pendingBlocks = TileSet(capacity: 0)
     /// Undo blocks that may hold marks (never fewer): a move saves and
@@ -640,6 +657,14 @@ final class Renderer: NSObject, MTKViewDelegate {
         var blocks: [MTLBuffer?]
         var saved: [Int] = []
         var bytes = 0
+        /// A sponge stroke's: what the sponge held then.
+        var sponge: SpongeCopy?
+    }
+    /// What the sponge held at some moment (Undo and Redo put it back).
+    private struct SpongeCopy {
+        var contents: MTLBuffer?   // nil: it was clean
+        var paint: Bool            // spongeCarriesPaint
+        var rinses: Int            // spongeRinses
     }
     private var undoStack: [UndoLevel] = []
     /// What Undo took back, newest last: the same blocks as they were just
@@ -690,7 +715,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         let names = ["k_paperInit", "k_canvasClear", "k_coarsePaper", "k_coarseClear", "k_pencil", "k_inkDeposit",
                      "k_inkFine", "k_inkCopy", "k_inkCoarse", "k_coarseCopy", "k_oilBrushLoad",
-                     "k_oilBrush", "k_oilCanvas", "k_solvent", "k_dryAll", "k_composite", "k_shiftLayer",
+                     "k_oilBrush", "k_oilCanvas", "k_spongeSoak", "k_spongeHeld", "k_spongeCanvas",
+                     "k_solvent", "k_dryAll", "k_composite", "k_shiftLayer",
                      "k_liftPiece", "k_pieceFromImage", "k_placePiece", "k_tear", "k_pieceRaster", "k_stamp",
                      "k_marker", "k_invert", "k_tip"]
         for n in names {
@@ -771,8 +797,13 @@ final class Renderer: NSObject, MTKViewDelegate {
         brushB = makeTexture(.rgba32Float, br, br)
         brushInkA = makeTexture(.rgba16Float, br, br)
         brushInkB = makeTexture(.rgba16Float, br, br)
-        brushLeadA = makeTexture(.rgba16Float, br, br)
-        brushLeadB = makeTexture(.rgba16Float, br, br)
+        spongeA = makeTexture(.rgba32Float, br, br)
+        spongeB = makeTexture(.rgba32Float, br, br)
+        spongeInkA = makeTexture(.rgba16Float, br, br)
+        spongeInkB = makeTexture(.rgba16Float, br, br)
+        spongeLeadA = makeTexture(.rgba16Float, br, br)
+        spongeLeadB = makeTexture(.rgba16Float, br, br)
+        resetSponge()
         let cs = Int(CARNET_INK_COARSE)
         coarseW = (w + cs - 1) / cs
         coarseH = (h + cs - 1) / cs
@@ -2515,7 +2546,12 @@ final class Renderer: NSObject, MTKViewDelegate {
         // A freshly formed brush; a sponge whose pattern is kept presses the
         // same face (and outline) every time.
         t.seed = t.kind == .sponge ? (t.keptSeed ?? newSeed()) : newSeed()
-        if t.kind == .sponge { lastSpongeSeed = t.seed }
+        if t.kind == .sponge {
+            lastSpongeSeed = t.seed
+            // It goes on with what it holds until it is rinsed.
+            t.carries = spongeHolds && !t.erases
+            if !t.erases { spongeHolds = true }
+        }
         beginStroke(s, tool: t)
         document.beginStroke(tool: t.recorded, sample: documentSample(s))
     }
@@ -3008,6 +3044,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         guard let r = replay else { return }
         replay = nil
         r.doc.resetUndoToEnd(levels: undoStack.count)
+        // The redraw used the sponge; it is handed back clean.
+        resetSponge()
         let now = wallClock()
         // Ink still wet at the end of the redraw carries on drying on the
         // live clock, from where the redraw left it.
@@ -3077,6 +3115,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 undoStack.removeAll()
                 dropRedo()
                 encodeClear(encoder())
+                resetSponge()
                 inkTiles.reset()
                 oilTiles.clear()
                 solubleTiles.clear()
@@ -3100,6 +3139,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 dropRedo()
                 encodePaper(encoder())
                 encodeClear(encoder())
+                resetSponge()
                 inkTiles.reset()
                 oilTiles.clear()
                 solubleTiles.clear()
@@ -3127,6 +3167,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 encodeClear(encoder())
                 compute?.endEncoding()
                 compute = nil
+                resetSponge()
                 inkTiles.reset()
                 oilTiles.clear()
                 solubleTiles.clear()
@@ -3234,8 +3275,11 @@ final class Renderer: NSObject, MTKViewDelegate {
                     }
                 }
                 for b in pendingBlocks.indices { contentBlocks.insert(b) }
+                let sponge = segment.begins && segment.tool.kind == .sponge && !segment.tool.erases
+                if sponge { saveSponge(cb: cb, compute: &compute, carries: segment.tool.carries) }
                 saveBlocks(cb: cb, compute: &compute)
-                if !segment.dabs.isEmpty { encodeSegment(segment, enc: encoder(), now: now) }
+                // (A tap that laid nothing still starts with a rinsed sponge.)
+                if !segment.dabs.isEmpty || sponge { encodeSegment(segment, enc: encoder(), now: now) }
             }
         }
 
@@ -3563,10 +3607,11 @@ final class Renderer: NSObject, MTKViewDelegate {
         var seg = seg
         let t = seg.tool
 
-        if seg.begins && t.kind != .pencil && !t.erases {
+        if seg.begins && t.kind == .sponge && !t.erases {
+            encodeSpongeSoak(enc, rinsed: !t.carries)
+        } else if seg.begins && t.kind != .pencil && !t.erases {
             // Fresh brush: oil loaded with the current colour; the ink brush
-            // with no paint and its tip full of its own ink (or water); the
-            // sponge clean.
+            // with no paint and its tip full of its own ink (or water).
             // Load: full at the start of a stroke; a redraw continuing part of
             // a stroke starts with the load the brush had there.
             var loaded = t
@@ -3575,15 +3620,13 @@ final class Renderer: NSObject, MTKViewDelegate {
             var u = uniforms(tool: loaded)
             u.dab.seed = t.seed
             u.dab.reservoir = reservoir
-            u.flags = exchangeMode(t.kind)
+            u.flags = Int32(t.kind == .ink ? CARNET_EXCHANGE_INK : CARNET_EXCHANGE_OIL)
             setUniforms(enc, u)
             enc.setTexture(brushA, index: Int(TEX_BRUSH_OUT))
             enc.setTexture(brushInkA, index: Int(TEX_BRUSH_INK_OUT))
-            enc.setTexture(brushLeadA, index: Int(TEX_BRUSH_LEAD_OUT))
             dispatchRect(enc, "k_oilBrushLoad", width: Int(CARNET_BRUSH_RES), height: Int(CARNET_BRUSH_RES))
             oilStrokeCarriesInk = false
             inkStrokeMixes = false
-            spongeCarriesPaint = false
             if t.kind == .ink { inkTiles.snapshotTracked(into: &inkStrokeOrigin) }
         }
         guard !seg.dabs.isEmpty else { return }
@@ -3637,10 +3680,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             encodeBrushExchange(seg.dabs, tool: t, mode: Int32(CARNET_EXCHANGE_OIL), enc: enc, now: now)
 
         case .sponge:
-            // k_inkDeposit drinks the wet ink under it (U.tool.kind); the
-            // exchange then smears wet ink and paint and smudges pencil.
-            encodeDabTiles(seg, enc: enc, now: now)
-            encodeBrushExchange(seg.dabs, tool: t, mode: Int32(CARNET_EXCHANGE_SPONGE), enc: enc, now: now)
+            // It trades wet ink, paint and pencil with what it holds.
+            encodeSponge(seg.dabs, tool: t, enc: enc, now: now)
 
         case .marker:
             // k_marker lays its dry ink into the stain.
@@ -3680,19 +3721,158 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
     }
 
-    private func exchangeMode(_ kind: ToolKind) -> Int32 {
-        switch kind {
-        case .ink: return Int32(CARNET_EXCHANGE_INK)
-        case .sponge: return Int32(CARNET_EXCHANGE_SPONGE)
-        default: return Int32(CARNET_EXCHANGE_OIL)
+    // MARK: - Sponge
+
+    /// Washes out the sponge: the next stroke starts with a clean one.
+    /// (Its textures are emptied then, by k_spongeSoak.) Nothing while a stroke is under way.
+    func rinseSponge() {
+        if !strokes.isActive { resetSponge() }
+    }
+
+    private func resetSponge() {
+        spongeRinses += 1
+        spongeHolds = false
+        spongeCarriesPaint = false
+    }
+
+    private var spongeLayers: [(texture: MTLTexture, bytes: Int)] {
+        [(spongeA, 16), (spongeInkA, 8), (spongeLeadA, 8)]
+    }
+
+    /// At the start of a stroke: what the sponge holds soaks through it, or
+    /// it is emptied.
+    private func encodeSpongeSoak(_ enc: MTLComputeCommandEncoder, rinsed: Bool) {
+        var u = uniforms()
+        u.flags = Int32(rinsed ? CARNET_SPONGE_RINSE : CARNET_SPONGE_SOAK)
+        setUniforms(enc, u)
+        bindSponge(enc)
+        dispatchRect(enc, "k_spongeSoak", width: Int(CARNET_BRUSH_RES), height: Int(CARNET_BRUSH_RES))
+        swapSponge()
+        if rinsed { spongeCarriesPaint = false }
+        spongeHolds = true
+    }
+
+    private func bindSponge(_ enc: MTLComputeCommandEncoder) {
+        enc.setTexture(spongeA, index: Int(TEX_BRUSH_IN))
+        enc.setTexture(spongeB, index: Int(TEX_BRUSH_OUT))
+        enc.setTexture(spongeInkA, index: Int(TEX_BRUSH_INK_IN))
+        enc.setTexture(spongeInkB, index: Int(TEX_BRUSH_INK_OUT))
+        enc.setTexture(spongeLeadA, index: Int(TEX_BRUSH_LEAD_IN))
+        enc.setTexture(spongeLeadB, index: Int(TEX_BRUSH_LEAD_OUT))
+    }
+
+    private func swapSponge() {
+        swap(&spongeA, &spongeB)
+        swap(&spongeInkA, &spongeInkB)
+        swap(&spongeLeadA, &spongeLeadB)
+    }
+
+    // Sequential: each dab trades with what the last left, on the canvas
+    // and in the sponge. k_spongeHeld reads the canvas before
+    // k_spongeCanvas changes it; both read the sponge as it was.
+    private func encodeSponge(_ dabs: [Dab], tool t: ToolState, enc: MTLComputeCommandEncoder, now: Double) {
+        enc.setTexture(paper, index: Int(TEX_PAPER))
+        enc.setTexture(base, index: Int(TEX_BASE))
+        enc.setTexture(surf, index: Int(TEX_SURF))
+        enc.setTexture(oil, index: Int(TEX_OIL))
+        enc.setTexture(ink, index: Int(TEX_INK))
+        enc.setTexture(stain, index: Int(TEX_STAIN))
+        enc.setTexture(lead, index: Int(TEX_LEAD))
+        enc.setTexture(soluble, index: Int(TEX_SOLUBLE))
+        enc.setTexture(cField, index: Int(TEX_CFIELD))
+        for d in dabs {
+            let r = grid.contact(d, kind: .sponge, radius: t.canvasRadius)
+            if r.isEmpty { continue }
+            var u = uniforms(tool: t)
+            u.dab = toCarnet(d)
+            u.rectOrigin = SIMD2<Int32>(Int32(r.x0), Int32(r.y0))
+            u.rectSize = SIMD2<Int32>(Int32(r.width), Int32(r.height))
+            setUniforms(enc, u)
+            bindSponge(enc)
+            dispatchRect(enc, "k_spongeHeld", width: Int(CARNET_BRUSH_RES), height: Int(CARNET_BRUSH_RES))
+            dispatchRect(enc, "k_spongeCanvas", width: r.width, height: r.height)
+            swapSponge()
+            // It lays paint only once it has picked some up, in this stroke
+            // or one before.
+            if !spongeCarriesPaint {
+                grid.forEachTile(r) { if oilTiles.contains($0) { spongeCarriesPaint = true } }
+            }
+            grid.forEachTile(r) {
+                if spongeCarriesPaint { oilTiles.insert($0) }
+                // Ink it moved, or laid, flows and dries from here.
+                inkTiles.markFresh($0, now: now)
+            }
+            grid.forEachTile(r, margin: 1) { dirty.insert($0) }
         }
     }
+
+    /// Keeps what the sponge holds in the undo level just opened for a
+    /// stroke of it (not in a redraw, which ends by rinsing it).
+    private func saveSponge(cb: MTLCommandBuffer, compute: inout MTLComputeCommandEncoder?, carries: Bool) {
+        guard !undoStack.isEmpty, replay == nil else { return }
+        if carries {
+            compute?.endEncoding()
+            compute = nil
+        }
+        keepSponge(in: &undoStack[undoStack.count - 1], clean: !carries, cb: cb)
+    }
+
+    /// Copies what the sponge holds into `level` (in an encoder of its own).
+    private func keepSponge(in level: inout UndoLevel, clean: Bool, cb: MTLCommandBuffer) {
+        var copy = SpongeCopy(contents: nil, paint: false, rinses: spongeRinses)
+        if !clean {
+            let side = Int(CARNET_BRUSH_RES)
+            let bytes = spongeLayers.reduce(0) { $0 + $1.bytes } * side * side
+            // No memory for it: Undo then leaves the sponge as it is.
+            guard let buffer = device.makeBuffer(length: bytes, options: .storageModePrivate),
+                  let blit = cb.makeBlitCommandEncoder() else { return }
+            transferSponge(buffer, blit: blit, restore: false)
+            blit.endEncoding()
+            copy.contents = buffer
+            copy.paint = spongeCarriesPaint
+            level.bytes += bytes
+        }
+        level.sponge = copy
+    }
+
+    /// The sponge as `level` has it, keeping it as it is now in `back`,
+    /// unless it has been rinsed since.
+    private func restoreSponge(of level: UndoLevel, keepingIn back: inout UndoLevel?, cb: MTLCommandBuffer) {
+        guard let copy = level.sponge, copy.rinses == spongeRinses else { return }
+        if back != nil { keepSponge(in: &back!, clean: !spongeHolds, cb: cb) }
+        if let buffer = copy.contents, let blit = cb.makeBlitCommandEncoder() {
+            transferSponge(buffer, blit: blit, restore: true)
+            blit.endEncoding()
+        }
+        spongeHolds = copy.contents != nil
+        spongeCarriesPaint = copy.paint
+    }
+
+    private func transferSponge(_ buffer: MTLBuffer, blit: MTLBlitCommandEncoder, restore: Bool) {
+        let side = Int(CARNET_BRUSH_RES)
+        let origin = MTLOrigin(x: 0, y: 0, z: 0), size = MTLSize(width: side, height: side, depth: 1)
+        var offset = 0
+        for layer in spongeLayers {
+            let row = side * layer.bytes
+            if restore {
+                blit.copy(from: buffer, sourceOffset: offset, sourceBytesPerRow: row, sourceBytesPerImage: row * side,
+                          sourceSize: size, to: layer.texture, destinationSlice: 0, destinationLevel: 0,
+                          destinationOrigin: origin)
+            } else {
+                blit.copy(from: layer.texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: origin, sourceSize: size,
+                          to: buffer, destinationOffset: offset, destinationBytesPerRow: row,
+                          destinationBytesPerImage: row * side)
+            }
+            offset += row * side
+        }
+    }
+
+    // MARK: - Brushes that trade with the canvas
 
     // Sequential: each dab trades paint (and wet ink) with the result of the last.
     private func encodeBrushExchange(_ dabs: [Dab], tool t: ToolState, mode: Int32,
                                      enc: MTLComputeCommandEncoder, now: Double) {
         let oilMode = mode == Int32(CARNET_EXCHANGE_OIL)
-        let spongeMode = mode == Int32(CARNET_EXCHANGE_SPONGE)
         enc.setTexture(paper, index: Int(TEX_PAPER))
         enc.setTexture(base, index: Int(TEX_BASE))
         enc.setTexture(surf, index: Int(TEX_SURF))
@@ -3715,16 +3895,10 @@ final class Renderer: NSObject, MTKViewDelegate {
             enc.setTexture(brushB, index: Int(TEX_BRUSH_OUT))
             enc.setTexture(brushInkA, index: Int(TEX_BRUSH_INK_IN))
             enc.setTexture(brushInkB, index: Int(TEX_BRUSH_INK_OUT))
-            enc.setTexture(brushLeadA, index: Int(TEX_BRUSH_LEAD_IN))
-            enc.setTexture(brushLeadB, index: Int(TEX_BRUSH_LEAD_OUT))
             dispatchRect(enc, "k_oilBrush", width: Int(CARNET_BRUSH_RES), height: Int(CARNET_BRUSH_RES))
             if !r.isEmpty {
                 dispatchRect(enc, "k_oilCanvas", width: r.width, height: r.height)
-                // The sponge lays paint only where it has picked some up.
-                if spongeMode && !spongeCarriesPaint {
-                    grid.forEachTile(r) { if oilTiles.contains($0) { spongeCarriesPaint = true } }
-                }
-                if oilMode || spongeCarriesPaint { grid.forEachTile(r) { oilTiles.insert($0) } }
+                if oilMode { grid.forEachTile(r) { oilTiles.insert($0) } }
                 grid.forEachTile(r, margin: 1) { dirty.insert($0) }
                 // Wet ink this brush moves (or carries onward) keeps flowing
                 // and drying; plain paint strokes leave the ink passes idle.
@@ -3733,17 +3907,16 @@ final class Renderer: NSObject, MTKViewDelegate {
             }
             swap(&brushA, &brushB)
             swap(&brushInkA, &brushInkB)
-            swap(&brushLeadA, &brushLeadB)
         }
     }
 
     /// `second`: the dabs are a dual brush's second brush's (k_tip).
     private func encodeDabTiles(_ seg: Segment, enc: MTLComputeCommandEncoder, now: Double, second: Bool = false) {
         let t = seg.tool
-        // The sponge works on the ink layer through the same kernel; the
-        // inverted tool on every layer of marks (and wet ink may run back).
+        // The inverted tool works on every layer of marks (and wet ink may
+        // run back).
         let inverts = t.inverts
-        let isInk = t.kind == .ink || t.kind == .sponge || inverts
+        let isInk = t.kind == .ink || inverts
         let isMarker = t.kind == .marker && !inverts
         let isTip = t.kind == .imported && !inverts
         setUniforms(enc, uniforms(tool: t))
@@ -3770,6 +3943,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             enc.setTexture(ink, index: Int(TEX_INK))
             enc.setTexture(stain, index: Int(TEX_STAIN))
             enc.setTexture(lead, index: Int(TEX_LEAD))
+            enc.setTexture(soluble, index: Int(TEX_SOLUBLE))
             enc.setTexture(cField, index: Int(TEX_CFIELD))   // .a: puddle stir
         } else {
             enc.setTexture(oil, index: Int(TEX_OIL))
@@ -4965,8 +5139,12 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// as they are now are kept first, for Redo.
     private func undoLast(_ cb: MTLCommandBuffer, now: Double, keepRedo: Bool = false) {
         guard let level = undoStack.popLast() else { return }
+        var none: UndoLevel?
+        if !keepRedo { restoreSponge(of: level, keepingIn: &none, cb: cb) }
         if keepRedo {
-            if let back = copyBlocks(level.saved, cb: cb) {
+            var back = copyBlocks(level.saved, cb: cb)
+            restoreSponge(of: level, keepingIn: &back, cb: cb)
+            if let back {
                 redoStack.append(back)
             } else {
                 dropRedo()
@@ -4983,7 +5161,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// again (the document has put the event back as undoable).
     private func redoLast(_ cb: MTLCommandBuffer, now: Double) {
         guard let level = redoStack.popLast() else { return }
-        if let back = copyBlocks(level.saved, cb: cb) {
+        var back = copyBlocks(level.saved, cb: cb)
+        restoreSponge(of: level, keepingIn: &back, cb: cb)
+        if let back {
             if undoStack.count >= maxUndo { recycle(undoStack.removeFirst()) }
             undoStack.append(back)
         } else {

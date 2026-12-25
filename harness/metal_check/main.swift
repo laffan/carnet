@@ -301,4 +301,63 @@ let wetReplay = image(after: 1.0 / 60)
 precondition(meanDifference(twoLoads, wetReplay) < 1, "wet dual stroke changed on replay")
 print("Dual brush background, undo, dilution and replay passed")
 
-print("Offscreen renderer passed on \(device.name): same-frame strokes, two undos, drying wet ink and oil, paper changes under existing marks, a long input burst, redraws at 1x and 2x, export, and imported strokes building up, undone and redrawn.")
+// The sponge: a dab on wet ink leaves some in it, which prints on clean
+// paper; Undo puts back what it held; rinsed, it prints nothing; and a
+// redraw prints what was printed.
+renderer.clear()
+renderer.rinseSponge()
+let bare = image()
+precondition(!renderer.spongeHolds, "a rinsed sponge is not clean")
+func spongePress(_ p: SIMD2<Float>) {
+    var t = ToolState(kind: .sponge, radius: 14, load: 0.8, paintDensity: 0.7, color: .zero)
+    t.keptSeed = 0.37
+    renderer.tool = t
+    func point() -> StylusSample {
+        StylusSample(position: p, force: 0.7, altitude: 1.4, azimuth: SIMD2(1, 0), timestamp: clock)
+    }
+    renderer.strokeBegan(point())
+    for _ in 0..<10 { _ = image(after: 1.0 / 60); renderer.strokeMoved(point()) }
+    renderer.strokeEnded(point())
+}
+/// Mean fall in the red channel about p, in levels.
+func laid(_ from: [UInt8], _ to: [UInt8], about p: SIMD2<Float>) -> Double {
+    var sum = 0, n = 0
+    for y in max(Int(p.y) - 10, 0)..<min(Int(p.y) + 10, height) {
+        for x in max(Int(p.x) - 10, 0)..<min(Int(p.x) + 10, width) { sum += red(from, x, y) - red(to, x, y); n += 1 }
+    }
+    return Double(sum) / Double(n)
+}
+let clean = SIMD2<Float>(125, 55), wetInk = SIMD2<Float>(35, 25)
+spongePress(clean)
+precondition(abs(laid(bare, image(), about: clean)) < 1, "a clean sponge marked clean paper")
+stroke(.ink, SIMD2(15, 25), SIMD2(60, 25))
+_ = image()
+spongePress(wetInk)
+precondition(renderer.spongeHolds, "the sponge kept nothing of the ink it was pressed into")
+spongePress(clean)
+let printed = laid(bare, image(), about: clean)
+precondition(printed > 2, "the sponge did not print the ink it holds (\(printed) levels)")
+renderer.undo()
+precondition(abs(laid(bare, image(), about: clean)) < 1, "undo left the sponge's print")
+spongePress(clean)
+let again = laid(bare, image(), about: clean)
+precondition(abs(again - printed) < 0.3 * printed, "after Undo the sponge prints \(again) levels, not \(printed)")
+renderer.undo()
+renderer.rinseSponge()
+spongePress(clean)
+precondition(abs(laid(bare, image(), about: clean)) < 1, "a rinsed sponge still printed")
+stroke(.ink, SIMD2(15, 25), SIMD2(60, 25))
+_ = image()
+spongePress(wetInk)
+spongePress(clean)
+for _ in 0..<600 { _ = image(after: 1.0 / 60) }
+let livePrint = laid(bare, image(), about: clean)
+renderer.load(renderer.document)
+for _ in 0..<600 { _ = image(after: 1.0 / 60) }
+let redrawnPrint = laid(bare, image(), about: clean)
+precondition(livePrint > 1 && abs(redrawnPrint - livePrint) < 0.5 * livePrint,
+             "the sponge's print redrew at \(redrawnPrint) levels, not \(livePrint)")
+precondition(!renderer.spongeHolds, "a redraw left the sponge used")
+print("Sponge: \(String(format: "%.1f", printed)) levels printed, \(String(format: "%.1f", again)) after Undo, \(String(format: "%.1f", redrawnPrint)) redrawn")
+
+print("Offscreen renderer passed on \(device.name): same-frame strokes, two undos, drying wet ink and oil, paper changes under existing marks, a long input burst, redraws at 1x and 2x, export, imported strokes building up, undone and redrawn, and the sponge holding ink, printing it, rinsed, undone and redrawn.")

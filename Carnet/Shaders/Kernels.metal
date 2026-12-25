@@ -437,6 +437,7 @@ kernel void k_inkDeposit(constant CarnetUniforms& U                [[buffer(BUF_
                          texture2d<float, access::read_write> stain [[texture(TEX_STAIN)]],
                          texture2d<float, access::read_write> lead [[texture(TEX_LEAD)]],
                          texture2d<float, access::read_write> field [[texture(TEX_CFIELD)]],
+                         texture2d<float, access::read_write> soluble [[texture(TEX_SOLUBLE)]],
                          uint2 tg [[threadgroup_position_in_grid]],
                          uint2 tid [[thread_position_in_threadgroup]])
 {
@@ -457,28 +458,6 @@ kernel void k_inkDeposit(constant CarnetUniforms& U                [[buffer(BUF_
         float4 st = stain.read(c);
         if (st.x + st.y + st.z + st.w > 0.0f) stain.write(carnet::halfDither(st * keep, ditherSeed(p, U) + 7U), c);
         if (wet.w > 0.0f || wet.x + wet.y + wet.z > 0.0f) ink.write(carnet::halfDither(wet * keep, ditherSeed(p, U)), c);
-        return;
-    }
-    if (U.tool.kind == CARNET_TOOL_SPONGE) {
-        // The sponge only takes: its walls lift wet ink out of the paper
-        // into the film, and it drinks the water and the pigment in it.
-        if (wet.w <= carnet::INK_SPONGE_WALL) return;
-        float4 left = wet;
-        float4 st = stain.read(c);
-        bool lifted = false;
-        for (uint mask = bin.y; mask != 0; mask &= mask - 1u) {
-            CarnetDab d = dabs[ctz(mask)];
-            float lift = carnet::spongeScrub(x, d, U.tool, U.surface, left.w);
-            if (lift > 0.0f) {
-                float3 up = max(st.xyz, float3(0.0f)) * lift;
-                st = carnet::f4(st.xyz - up, st.w * (1.0f - lift));
-                left = carnet::f4(left.xyz + up, left.w);
-                lifted = true;
-            }
-            left = carnet::inkSponge(x, d, U.tool, U.surface, left);
-        }
-        if (lifted) stain.write(carnet::halfDither(st, ditherSeed(p, U) + 7U), c);
-        if (lifted || left.w < wet.w) ink.write(carnet::halfDither(left, ditherSeed(p, U)), c);
         return;
     }
     if (carnet::inkLiquid(U.tool) <= 0.0f) {
@@ -518,6 +497,13 @@ kernel void k_inkDeposit(constant CarnetUniforms& U                [[buffer(BUF_
         uint2 cq = c / uint(CARNET_INK_COARSE);
         float4 f = field.read(cq);
         if (f.w < 1.0f) field.write(carnet::f4(f.xyz, 1.0f), cq);
+    }
+    if (water > 0.0f && (wet.w <= 0.0f || pressed > 0.0f || body > 0.0f)) {
+        // What the hairs press in is wet too: a sponge can lift it.
+        bool anew = wet.w <= 0.0f && field.read(c / uint(CARNET_INK_COARSE)).z < carnet::INK_FIX_M;
+        float was = soluble.read(c).x;
+        float now = carnet::inkSettledNext(was, (density.x + density.y + density.z) * pressed + body, anew);
+        if (now != was) soluble.write(float4(now), c);
     }
     if (pressed > 0.0f || body > 0.0f) {
         float4 st = stain.read(c);
@@ -629,9 +615,17 @@ kernel void k_inkFine(constant CarnetUniforms& U                     [[buffer(BU
 
         float4 ol = oil.read(c);
         float4 sf = surf.read(c);
+        // TEX_SOLUBLE: a soluble pencil's share, or (below zero) how much
+        // of the stain settled out of this film (carnet::inkSettledNext).
+        float share = o.h > 0.0f || h > 0.0f ? soluble.read(c).x : 0.0f;
+        float settledAdd = o.stainAdd.x + o.stainAdd.y + o.stainAdd.z;
+        bool anew = me.h <= 0.0f && me.m < carnet::INK_FIX_M;
+        if (share <= 0.0f && (settledAdd != 0.0f || (anew && share < 0.0f))) {
+            float now = carnet::inkSettledNext(share, settledAdd, anew);
+            soluble.write(float4(carnet::halfDither(now, carnet::h01(carnet::hashU(ditherSeed(p, U) + 13U)))), c);
+        }
         // Water over a water-soluble lead's marks takes their colour up.
         if (o.h > carnet::INK_HWET && sf.x > 0.0f) {
-            float share = soluble.read(c).x;
             if (share > 0.0f) {
                 float3 colour = h > 0.0f ? ld.xyz : lead.read(c).xyz;
                 carnet::SolubleOut so = carnet::pencilDissolve(sf.x, share, colour, o.h,
@@ -813,17 +807,11 @@ kernel void k_coarseCopy(constant CarnetUniforms& U                [[buffer(BUF_
 kernel void k_oilBrushLoad(constant CarnetUniforms& U                   [[buffer(BUF_UNIFORMS)]],
                            texture2d<float, access::write> brushOut     [[texture(TEX_BRUSH_OUT)]],
                            texture2d<float, access::write> brushInkOut  [[texture(TEX_BRUSH_INK_OUT)]],
-                           texture2d<float, access::write> brushLeadOut [[texture(TEX_BRUSH_LEAD_OUT)]],
                            uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= uint(CARNET_BRUSH_RES) || gid.y >= uint(CARNET_BRUSH_RES)) return;
     float2 uv = (carnet::toF2(gid) + 0.5f) / float(CARNET_BRUSH_RES) * 2.0f - 1.0f;
-    brushLeadOut.write(float4(0.0f), gid);
-    if (U.flags == CARNET_EXCHANGE_SPONGE) {
-        // A clean sponge: it carries nothing until it touches the canvas.
-        brushOut.write(float4(0.0f), gid);
-        brushInkOut.write(float4(0.0f), gid);
-    } else if (U.flags == CARNET_EXCHANGE_INK) {
+    if (U.flags == CARNET_EXCHANGE_INK) {
         // Ink brush: no paint, its tip full of its own ink or water.
         brushOut.write(float4(0.0f), gid);
         brushInkOut.write(carnet::inkBrushLoadTexel(U.tool, U.dab.reservoir), gid);
@@ -897,8 +885,6 @@ kernel void k_oilBrush(constant CarnetUniforms& U                     [[buffer(B
                        texture2d<float, access::read> brushInkIn      [[texture(TEX_BRUSH_INK_IN)]],
                        texture2d<float, access::write> brushInkOut    [[texture(TEX_BRUSH_INK_OUT)]],
                        texture2d<float, access::read> lead            [[texture(TEX_LEAD)]],
-                       texture2d<float, access::read> brushLeadIn     [[texture(TEX_BRUSH_LEAD_IN)]],
-                       texture2d<float, access::write> brushLeadOut   [[texture(TEX_BRUSH_LEAD_OUT)]],
                        texture2d<float, access::read> soluble         [[texture(TEX_SOLUBLE)]],
                        uint2 gid [[thread_position_in_grid]])
 {
@@ -910,42 +896,12 @@ kernel void k_oilBrush(constant CarnetUniforms& U                     [[buffer(B
     brush.c = b.xyz;
     brush.v = b.w;
     float4 carried = brushInkIn.read(gid);
-    float4 carriedLead = brushLeadIn.read(gid);
 
     float R = U.tool.radius;
     float pr = saturate(U.dab.pressure);
     float2 q = uv / carnet::oilFootprint(pr);
     float2 x = carnet::oilCanvasPoint(uv, U.dab, R);
     int2 p = carnet::toI2(floor(x));
-    if (U.flags == CARNET_EXCHANGE_SPONGE) {
-        // Sponge: works wet paint as an empty oil brush does, smears wet
-        // ink, smudges pencil; no refill.
-        if (insideCanvas(p, U)) {
-            uint2 c = carnet::toU2(p);
-            float bear = carnet::spongeBear(x, U.dab, U.tool);
-            float k = bear > 0.0f ? bear * carnet::spongeFace(x, U.dab, U.tool, U.surface) : 0.0f;
-            if (bear > 0.002f) {
-                float4 ol = oil.read(c);
-                if (k > 0.002f && (ol.w > 0.0f || brush.v > 0.0f)) {
-                    carnet::OilBakeOut bk = carnet::oilBake(base.read(c), ol.xyz, stain.read(c), 0.0f, float3(0.0f));
-                    carnet::OilSide canvas = carnet::oilCanvasForPickup(bk.oil, ol.w, 0.0f, float3(0.0f));
-                    float2 qs = uv * (R / carnet::inkSpongeRadius(pr, U.tool));
-                    brush = carnet::oilBrushExchange(k * carnet::SPONGE_OIL_WORK, qs, pr, canvas, brush);
-                }
-                carried = carnet::spongeInkWork(k, ink.read(c), carried).brush;
-                // Graphite under wet paint is out of reach.
-                if (ol.w <= 0.0f) {
-                    float4 ld = lead.read(c);
-                    carriedLead = carnet::spongeLeadWork(carnet::spongeLeadContact(bear, k),
-                                                        carnet::f4(ld.xyz, surf.read(c).x), carriedLead).brush;
-                }
-            }
-        }
-        brushOut.write(carnet::f4(brush.c, brush.v), gid);
-        brushInkOut.write(carried, gid);
-        brushLeadOut.write(carriedLead, gid);
-        return;
-    }
     if (insideCanvas(p, U)) {
         uint2 c = carnet::toU2(p);
         float4 pa = paper.read(c);
@@ -995,7 +951,6 @@ kernel void k_oilBrush(constant CarnetUniforms& U                     [[buffer(B
     }
     brushOut.write(carnet::f4(brush.c, brush.v), gid);
     brushInkOut.write(carried, gid);
-    brushLeadOut.write(carriedLead, gid);
 }
 
 // ---------------------------------------------------------------------------
@@ -1015,7 +970,6 @@ kernel void k_oilCanvas(constant CarnetUniforms& U                     [[buffer(
                         texture2d<float, access::read> brushInkIn      [[texture(TEX_BRUSH_INK_IN)]],
                         texture2d<float, access::read_write> lead      [[texture(TEX_LEAD)]],
                         texture2d<float, access::sample> field         [[texture(TEX_CFIELD)]],
-                        texture2d<float, access::read> brushLeadIn     [[texture(TEX_BRUSH_LEAD_IN)]],
                         texture2d<float, access::read_write> soluble   [[texture(TEX_SOLUBLE)]],
                         uint2 gid [[thread_position_in_grid]])
 {
@@ -1025,7 +979,6 @@ kernel void k_oilCanvas(constant CarnetUniforms& U                     [[buffer(
     uint2 c = carnet::toU2(p);
     float2 x = carnet::toF2(p) + 0.5f;
     bool oilMode = U.flags == CARNET_EXCHANGE_OIL;
-    bool spongeMode = U.flags == CARNET_EXCHANGE_SPONGE;
 
     float R = U.tool.radius;
     float2 uv = carnet::oilLocal(x, U.dab, R);
@@ -1035,42 +988,18 @@ kernel void k_oilCanvas(constant CarnetUniforms& U                     [[buffer(
     float4 pa = paper.read(c);
     float4 sf = surf.read(c);
     float4 ol = oil.read(c);
-    float bear = spongeMode ? carnet::spongeBear(x, U.dab, U.tool) : 0.0f;
-    float k = spongeMode ? (bear > 0.0f ? bear * carnet::spongeFace(x, U.dab, U.tool, U.surface) : 0.0f)
-            : oilMode ? carnet::oilContact(uv, U.dab, U.tool, pa.x, ol.w + sf.z, brush.v, U.surface)
+    float k = oilMode ? carnet::oilContact(uv, U.dab, U.tool, pa.x, ol.w + sf.z, brush.v, U.surface)
                       : carnet::inkBrushContact(x, U.dab, U.tool, U.surface);
-    float body = oilMode || spongeMode ? 0.0f : carnet::inkBrushBody(x, U.dab, U.tool, U.surface);
-    if (max(max(k, body), bear) <= 0.002f) return;
+    float body = oilMode ? 0.0f : carnet::inkBrushBody(x, U.dab, U.tool, U.surface);
+    if (max(k, body) <= 0.002f) return;
 
     float pr = saturate(U.dab.pressure);
-    float2 q = spongeMode ? uv * (R / carnet::inkSpongeRadius(pr, U.tool)) : uv / carnet::oilFootprint(pr);
+    float2 q = uv / carnet::oilFootprint(pr);
     float4 wet = ink.read(c);
     float4 st = stain.read(c);
     float4 ld = lead.read(c);
     uint seed = ditherSeed(p, U);
-    if (spongeMode) {
-        // Wet ink is smeared along; graphite (not under wet paint) smudged.
-        wet = carnet::spongeInkWork(k, wet, sampleBrushInk(brushInkIn, uv)).canvas;
-        bool smudged = false;
-        if (ol.w <= 0.0f) {
-            float4 carriedLead = sampleBrushInk(brushLeadIn, uv);
-            if (sf.x > 0.0f || carriedLead.w > 0.0f) {
-                carnet::LeadPair lp = carnet::spongeLeadWork(carnet::spongeLeadContact(bear, k),
-                                                           carnet::f4(ld.xyz, sf.x), carriedLead);
-                sf.x = lp.canvas.w;
-                ld = carnet::f4(lp.canvas.xyz, ld.w);
-                smudged = true;
-            }
-        }
-        if (ol.w <= 0.0f && brush.v <= 0.0f) {
-            if (smudged) {
-                surf.write(sf, c);
-                lead.write(ld, c);
-            }
-            ink.write(carnet::halfDither(wet, seed), c);
-            return;
-        }
-    } else if (!oilMode) {
+    if (!oilMode) {
         // A soluble lead under the brush dissolves at once into the film,
         // which the brush then works (as k_oilBrush sees it).
         float work = 1.0f;
@@ -1107,7 +1036,7 @@ kernel void k_oilCanvas(constant CarnetUniforms& U                     [[buffer(
     canvas.c = bk.oil;
     canvas.v = ol.w;
     float before = canvas.v;
-    canvas = carnet::oilCanvasExchange(spongeMode ? k * carnet::SPONGE_OIL_WORK : k, q, pr, canvas, brush);
+    canvas = carnet::oilCanvasExchange(k, q, pr, canvas, brush);
     if (oilMode) wet = carnet::brushInkExchange(k, wet, sampleBrushInk(brushInkIn, uv)).canvas;
     // Ink under a thick new layer of wet acrylic is worked into it; a brush
     // laying little paint leaves the ink on top, dragged along.
@@ -1126,6 +1055,167 @@ kernel void k_oilCanvas(constant CarnetUniforms& U                     [[buffer(
     surf.write(carnet::f4(0.0f, sf.y, sf.z, relief), c);
     stain.write(float4(0.0f), c);
     ink.write(carnet::halfDither(wet, seed), c);
+}
+
+// ---------------------------------------------------------------------------
+// The sponge. What it holds stays in textures of its own from stroke to
+// stroke. At each stroke k_spongeSoak lets that soak through it (or empties
+// it, once it has been rinsed); then for each dab k_spongeHeld (over
+// CARNET_BRUSH_RES^2) and k_spongeCanvas (over the dab's rectangle) work out
+// the same trade (carnet::spongeWork) from the same old state, and each
+// writes its own half.
+// ---------------------------------------------------------------------------
+kernel void k_spongeSoak(constant CarnetUniforms& U                     [[buffer(BUF_UNIFORMS)]],
+                         texture2d<float, access::read> brushIn         [[texture(TEX_BRUSH_IN)]],
+                         texture2d<float, access::write> brushOut       [[texture(TEX_BRUSH_OUT)]],
+                         texture2d<float, access::read> brushInkIn      [[texture(TEX_BRUSH_INK_IN)]],
+                         texture2d<float, access::write> brushInkOut    [[texture(TEX_BRUSH_INK_OUT)]],
+                         texture2d<float, access::read> brushLeadIn     [[texture(TEX_BRUSH_LEAD_IN)]],
+                         texture2d<float, access::write> brushLeadOut   [[texture(TEX_BRUSH_LEAD_OUT)]],
+                         uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= uint(CARNET_BRUSH_RES) || gid.y >= uint(CARNET_BRUSH_RES)) return;
+    if (U.flags == CARNET_SPONGE_RINSE) {
+        brushOut.write(float4(0.0f), gid);
+        brushInkOut.write(float4(0.0f), gid);
+        brushLeadOut.write(float4(0.0f), gid);
+        return;
+    }
+    float2 uv = (carnet::toF2(gid) + 0.5f) / float(CARNET_BRUSH_RES) * 2.0f - 1.0f;
+    carnet::SpongeHeld h;
+    h.paint = brushIn.read(gid);
+    h.ink = brushInkIn.read(gid);
+    h.lead = brushLeadIn.read(gid);
+    if (dot(uv, uv) < 1.0f) {
+        carnet::SpongeSoak s = carnet::spongeSoakStart();
+        for (int i = 0; i < 16; ++i) {
+            // Nothing soaks past the edge.
+            float2 q = uv + carnet::spongeSoakTap(i);
+            uint2 t = dot(q, q) >= 1.0f ? gid
+                    : carnet::toU2(carnet::toI2(floor((q * 0.5f + 0.5f) * float(CARNET_BRUSH_RES))));
+            s = carnet::spongeSoakAdd(s, brushIn.read(t), brushInkIn.read(t), brushLeadIn.read(t));
+        }
+        h = carnet::spongeSoakEnd(s, h);
+    }
+    brushOut.write(h.paint, gid);
+    brushInkOut.write(h.ink, gid);
+    brushLeadOut.write(h.lead, gid);
+}
+
+// The sponge's ink at uv, or at `gid` where uv is past its edge.
+static inline float4 wickTap(texture2d<float, access::read> held, uint2 gid, float2 uv)
+{
+    if (dot(uv, uv) >= 1.0f) return held.read(gid);
+    return held.read(carnet::toU2(carnet::toI2(floor((uv * 0.5f + 0.5f) * float(CARNET_BRUSH_RES)))));
+}
+
+kernel void k_spongeHeld(constant CarnetUniforms& U                     [[buffer(BUF_UNIFORMS)]],
+                         texture2d<float, access::read> paper           [[texture(TEX_PAPER)]],
+                         texture2d<float, access::read> base            [[texture(TEX_BASE)]],
+                         texture2d<float, access::read> surf            [[texture(TEX_SURF)]],
+                         texture2d<float, access::read> oil             [[texture(TEX_OIL)]],
+                         texture2d<float, access::read> ink             [[texture(TEX_INK)]],
+                         texture2d<float, access::read> stain           [[texture(TEX_STAIN)]],
+                         texture2d<float, access::read> lead            [[texture(TEX_LEAD)]],
+                         texture2d<float, access::read> soluble         [[texture(TEX_SOLUBLE)]],
+                         texture2d<float, access::sample> field         [[texture(TEX_CFIELD)]],
+                         texture2d<float, access::read> brushIn         [[texture(TEX_BRUSH_IN)]],
+                         texture2d<float, access::write> brushOut       [[texture(TEX_BRUSH_OUT)]],
+                         texture2d<float, access::read> brushInkIn      [[texture(TEX_BRUSH_INK_IN)]],
+                         texture2d<float, access::write> brushInkOut    [[texture(TEX_BRUSH_INK_OUT)]],
+                         texture2d<float, access::read> brushLeadIn     [[texture(TEX_BRUSH_LEAD_IN)]],
+                         texture2d<float, access::write> brushLeadOut   [[texture(TEX_BRUSH_LEAD_OUT)]],
+                         uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= uint(CARNET_BRUSH_RES) || gid.y >= uint(CARNET_BRUSH_RES)) return;
+    float2 uv = (carnet::toF2(gid) + 0.5f) / float(CARNET_BRUSH_RES) * 2.0f - 1.0f;
+    carnet::SpongeHeld h;
+    h.paint = brushIn.read(gid);
+    h.ink = brushInkIn.read(gid);
+    h.lead = brushLeadIn.read(gid);
+    float R = U.tool.radius;
+    float2 x = carnet::spongeCanvasPoint(uv, U.dab, R);
+    int2 p = carnet::toI2(floor(x));
+    if (dot(uv, uv) < 1.0f && insideCanvas(p, U)) {
+        carnet::SpongeTouch t = carnet::spongeTouch(x, U.dab, U.tool, U.surface);
+        if (t.bear > 0.002f) {
+            uint2 c = carnet::toU2(p);
+            carnet::SpongeCell cell;
+            cell.base = base.read(c);
+            cell.surf = surf.read(c);
+            cell.oil = oil.read(c);
+            cell.ink = ink.read(c);
+            cell.stain = stain.read(c);
+            cell.lead = lead.read(c);
+            cell.soluble = soluble.read(c).x;
+            h = carnet::spongeWork(t, U.dab, U.tool, R, paper.read(c).x, coarseAt(field, p, U).z,
+                                   cell, h, false).held;
+        }
+    }
+    if (dot(uv, uv) < 1.0f) {
+        float4 old = brushInkIn.read(gid);
+        float w = carnet::SPONGE_WICK_STEP;
+        h.ink = carnet::spongeWick(h.ink, old, wickTap(brushInkIn, gid, uv + carnet::f2(w, 0.0f)),
+                                   wickTap(brushInkIn, gid, uv - carnet::f2(w, 0.0f)),
+                                   wickTap(brushInkIn, gid, uv + carnet::f2(0.0f, w)),
+                                   wickTap(brushInkIn, gid, uv - carnet::f2(0.0f, w)));
+    }
+    brushOut.write(h.paint, gid);
+    brushInkOut.write(h.ink, gid);
+    brushLeadOut.write(h.lead, gid);
+}
+
+kernel void k_spongeCanvas(constant CarnetUniforms& U                     [[buffer(BUF_UNIFORMS)]],
+                           texture2d<float, access::read> paper           [[texture(TEX_PAPER)]],
+                           texture2d<float, access::read_write> base      [[texture(TEX_BASE)]],
+                           texture2d<float, access::read_write> surf      [[texture(TEX_SURF)]],
+                           texture2d<float, access::read_write> oil       [[texture(TEX_OIL)]],
+                           texture2d<float, access::read_write> ink       [[texture(TEX_INK)]],
+                           texture2d<float, access::read_write> stain     [[texture(TEX_STAIN)]],
+                           texture2d<float, access::read_write> lead      [[texture(TEX_LEAD)]],
+                           texture2d<float, access::read_write> soluble   [[texture(TEX_SOLUBLE)]],
+                           texture2d<float, access::sample> field         [[texture(TEX_CFIELD)]],
+                           texture2d<float, access::read> brushIn         [[texture(TEX_BRUSH_IN)]],
+                           texture2d<float, access::read> brushInkIn      [[texture(TEX_BRUSH_INK_IN)]],
+                           texture2d<float, access::read> brushLeadIn     [[texture(TEX_BRUSH_LEAD_IN)]],
+                           uint2 gid [[thread_position_in_grid]])
+{
+    if (int(gid.x) >= U.rectSize.x || int(gid.y) >= U.rectSize.y) return;
+    int2 p = U.rectOrigin + carnet::toI2(gid);
+    if (!insideCanvas(p, U)) return;
+    uint2 c = carnet::toU2(p);
+    float2 x = carnet::toF2(p) + 0.5f;
+    float R = U.tool.radius;
+    float2 uv = carnet::spongeLocal(x, U.dab, R);
+    if (dot(uv, uv) >= 1.0f) return;
+    carnet::SpongeTouch t = carnet::spongeTouch(x, U.dab, U.tool, U.surface);
+    if (t.bear <= 0.002f) return;
+
+    carnet::SpongeHeld h;
+    carnet::OilSide paint = sampleBrush(brushIn, uv);
+    h.paint = carnet::f4(paint.c, paint.v);
+    h.ink = sampleBrushInk(brushInkIn, uv);
+    h.lead = sampleBrushInk(brushLeadIn, uv);
+    carnet::SpongeCell cell;
+    cell.base = base.read(c);
+    cell.surf = surf.read(c);
+    cell.oil = oil.read(c);
+    cell.ink = ink.read(c);
+    cell.stain = stain.read(c);
+    cell.lead = lead.read(c);
+    cell.soluble = soluble.read(c).x;
+    carnet::SpongeOut o = carnet::spongeWork(t, U.dab, U.tool, R, paper.read(c).x, coarseAt(field, p, U).z,
+                                             cell, h, true);
+    uint seed = ditherSeed(p, U);
+    if (o.cell.soluble != cell.soluble) soluble.write(float4(o.cell.soluble), c);
+    if (o.lifted || o.painted) stain.write(carnet::halfDither(o.cell.stain, seed + 7U), c);
+    if (o.inked || o.painted) ink.write(carnet::halfDither(o.cell.ink, seed), c);
+    if (o.smudged || o.painted) surf.write(o.cell.surf, c);
+    if (o.smudged) lead.write(o.cell.lead, c);
+    if (o.painted) {
+        base.write(o.cell.base, c);
+        oil.write(o.cell.oil, c);
+    }
 }
 
 // ---------------------------------------------------------------------------

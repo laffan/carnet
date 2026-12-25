@@ -50,11 +50,15 @@ public struct RecordedTool {
     /// (its images are kept there, not in the drawing; without them it
     /// redraws with a round tip and the stand-in grain).
     public var tip: BrushTip?
+    /// Sponge: it had not been rinsed since the sponge stroke before, so it
+    /// starts with what it held then. Otherwise (and in every stroke older
+    /// versions recorded) it starts clean.
+    public var carries: Bool
 
     public init(kind: ToolKind, radius: Float, load: Float, water: Float, presence: Float,
                 paintDensity: Float = 0.5, color: SIMD3<Float>, seed: Float, shape: Float = 0,
                 soluble: Bool = false, erase: Bool = false, hardness: Float? = nil, chisel: Bool = false,
-                invert: Bool = false, tip: BrushTip? = nil) {
+                invert: Bool = false, tip: BrushTip? = nil, carries: Bool = false) {
         self.kind = kind
         self.radius = radius
         self.load = load
@@ -70,7 +74,11 @@ public struct RecordedTool {
         self.hardness = kind == .pencil ? hardness.map { min(max($0, 0), 1) } : nil
         self.chisel = kind == .marker && chisel
         self.tip = kind == .imported ? (tip ?? BrushTip(id: "", name: "Brush")) : nil
+        self.carries = kind == .sponge && carries && !erase
     }
+
+    /// A sponge at work (its other end, inverted, holds nothing).
+    var isSponge: Bool { kind == .sponge && !erase }
 }
 
 /// Art pencil grades, soft to hard: 8B ... B, HB, F, H ... 6H. A pencil's
@@ -885,7 +893,8 @@ public final class StrokeDocument {
     /// `onlyInside` (faster): each stroke keeps just the stretches that
     /// pass near the region, resumed with the brush load and travel they
     /// had there; strokes that never come near are left out. Paint or ink
-    /// carried in from far outside the region is then missing. Otherwise
+    /// carried in from far outside the region is then missing, a sponge's
+    /// too. Otherwise
     /// every stroke is redrawn whole.
     public func cropped(origin: SIMD2<Float>, size cropSize: SIMD2<Float>, longEdge: Int,
                         name: String, onlyInside: Bool = true) -> StrokeDocument {
@@ -906,6 +915,9 @@ public final class StrokeDocument {
         // Marks lifted or turned into the region can come from anywhere
         // before it: strokes up to the last placement are kept whole.
         let lastPlacement = events.lastIndex(where: { $0.placesMarks }) ?? -1
+        // The sponge was rinsed before a stroke that is left out: the next
+        // one kept starts clean, not with what it held before the rinse.
+        var rinsed = false
         for (i, e) in events.enumerated() {
             switch e {
             case .stroke(let stroke):
@@ -923,6 +935,13 @@ public final class StrokeDocument {
                     }
                     // Near the region both before and after a move: keep it whole.
                     parts = there.isEmpty ? here : here.isEmpty ? there : [stroke]
+                }
+                if stroke.tool.isSponge {
+                    if !stroke.tool.carries { rinsed = true }
+                    if !parts.isEmpty {
+                        if rinsed { parts[0].tool.carries = false }
+                        rinsed = false
+                    }
                 }
                 for var part in parts {
                     for i in part.samples.indices { part.samples[i].position -= origin }
@@ -993,9 +1012,12 @@ public final class StrokeDocument {
             _ = engine.drainDabs()
             state.append(StrokeResume(reservoir: engine.currentReservoir, travel: engine.currentTravel))
         }
-        return runs.map { run in
+        return runs.enumerated().map { k, run in
             let a = max(run.lowerBound - 1, 0), b = min(run.upperBound + 1, samples.count - 1)
-            return RecordedStroke(tool: stroke.tool, samples: Array(samples[a...b]),
+            // A sponge goes from one stretch to the next with what it holds.
+            var tool = stroke.tool
+            if k > 0 && tool.isSponge { tool.carries = true }
+            return RecordedStroke(tool: tool, samples: Array(samples[a...b]),
                                   resume: a == 0 ? stroke.resume : state[a])
         }
     }
@@ -1036,9 +1058,10 @@ extension StrokeDocument {
     // 18: imported brushes' strokes (tool kind 5): after the flags, the
     // brush's id and name and its tip's numbers (a count, then each; see
     // BrushTip.numbers).
+    // 19: sponge strokes that start with what the sponge held (flag 32).
     // A document with no tears is still written as version 5, so the
     // versions before tearing still open it.
-    private static let fileVersion: UInt32 = 18
+    private static let fileVersion: UInt32 = 19
 
     public enum FileError: Error { case notADocument, newerVersion, damaged }
 
@@ -1112,7 +1135,12 @@ extension StrokeDocument {
             if case .stroke(let s) = e { return s.tool.kind == .imported }
             return false
         }
-        let version: UInt32 = imported ? 18 : inverted ? 17 : marked ? 16 : jittered ? 15 : stamped ? 13 : graded ? 12 : faded ? 11 : shaped ? 10 : wet || overlapping ? 9 : styled ? 8 : torn ? 7 : 5
+        // Sponges that weren't rinsed, which versions before 19 would start clean.
+        let carried = events.contains { e in
+            if case .stroke(let s) = e { return s.tool.carries }
+            return false
+        }
+        let version: UInt32 = carried ? 19 : imported ? 18 : inverted ? 17 : marked ? 16 : jittered ? 15 : stamped ? 13 : graded ? 12 : faded ? 11 : shaped ? 10 : wet || overlapping ? 9 : styled ? 8 : torn ? 7 : 5
         func writeSurface(_ k: Int) {
             w.i32(Int32(truncatingIfNeeded: k))
             if version >= 11 { w.u8(UInt8(truncatingIfNeeded: (k >> 32) & 0xFF)) }
@@ -1140,7 +1168,7 @@ extension StrokeDocument {
                 for v in [t.radius, t.load, t.water, t.presence, t.hardness ?? t.paintDensity,
                           t.color.x, t.color.y, t.color.z, t.seed, t.shape] { w.f32(v) }
                 w.u8((t.soluble ? 1 : 0) | (t.erase ? 2 : 0) | (t.hardness != nil ? 4 : 0) | (t.chisel ? 8 : 0)
-                     | (t.invert ? 16 : 0))
+                     | (t.invert ? 16 : 0) | (t.carries ? 32 : 0))
                 if t.kind == .imported {
                     let tip = t.tip ?? BrushTip(id: "", name: "Brush")
                     w.string(tip.id); w.string(tip.name)
@@ -1263,7 +1291,7 @@ extension StrokeDocument {
                                         paintDensity: graded ? 0.5 : v[4], color: SIMD3(v[5], v[6], v[7]),
                                         seed: v[8], shape: v[9], soluble: flags & 1 != 0, erase: flags & 2 != 0,
                                         hardness: graded ? v[4] : nil, chisel: flags & 8 != 0,
-                                        invert: flags & 16 != 0, tip: tip)
+                                        invert: flags & 16 != 0, tip: tip, carries: flags & 32 != 0)
                 var resume: StrokeResume?
                 if try r.u8() != 0 { resume = StrokeResume(reservoir: try r.f32(), travel: try r.f32()) }
                 let n = Int(try r.u32())

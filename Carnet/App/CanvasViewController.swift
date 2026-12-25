@@ -118,9 +118,11 @@ final class CanvasViewController: UIViewController {
     private let densityScrub = ScrubControl(title: "Density")
     /// Pencil: its grade, soft (8B) to hard (6H), in steps of one grade.
     private let gradeScrub = ScrubControl(title: "Grade")
-    // Sponge: its outline, and whether each press keeps the same pattern.
+    // Sponge: its outline, whether each press keeps the same pattern, and
+    // washing it out.
     private let shapeButton = UIButton(type: .system)
     private let keepPatternButton = UIButton(type: .system)
+    private let rinseButton = UIButton(type: .system)
     // Pencil: a water-soluble lead.
     private let solubleButton = UIButton(type: .system)
     // Marker: a chisel nib.
@@ -459,6 +461,7 @@ final class CanvasViewController: UIViewController {
         pencilTap.delegate = self
         cv.addInteraction(pencilTap)
         r.onRedrawProgress = { [weak self] p in self?.redrawProgress(p) }
+        r.onSpongeChanged = { [weak self] in self?.updateRinseButton() }
 
         // Fingers navigate (the Pencil draws).
         // One or two fingers slide the page (no pinch: the Zoom button
@@ -687,6 +690,7 @@ final class CanvasViewController: UIViewController {
             sv.addGestureRecognizer(g)
         }
         scratchPan = pan
+        sr.onSpongeChanged = { [weak self] in self?.updateRinseButton() }
         scratchRenderer = sr
         scratchView = sv
     }
@@ -1509,7 +1513,7 @@ final class CanvasViewController: UIViewController {
         tipNameLabel.textColor = .white
         tipNameLabel.isHidden = true
         // The tray is as wide as the tool's button, less a sliver each side.
-        for v in [tipNameLabel, sizeScrub, gradeScrub, loadScrub, waterScrub, presenceScrub, densityScrub, shapeButton, keepPatternButton,
+        for v in [tipNameLabel, sizeScrub, gradeScrub, loadScrub, waterScrub, presenceScrub, densityScrub, shapeButton, keepPatternButton, rinseButton,
                   solubleButton, chiselButton, dryTimeScrub, dryButton, stampScrub, inkScrub] as [UIView] {
             v.widthAnchor.constraint(equalToConstant: Self.toolButtonWidth - 4).isActive = true
             toolOptions.addArrangedSubview(v)
@@ -2330,15 +2334,18 @@ final class CanvasViewController: UIViewController {
         })
     }
 
-    /// The sponge's own settings: a menu of outlines, and a toggle that
-    /// keeps the pattern of the last press for every press after it. Each
-    /// press otherwise forms a new sponge face and outline.
+    /// The sponge's own settings: a menu of outlines, a toggle that keeps
+    /// the pattern of the last press for every press after it (each press
+    /// otherwise forms a new sponge face and outline), and Rinse, which
+    /// washes out what it has taken up.
     private func buildSpongeOptions() {
-        for b in [shapeButton, keepPatternButton] { buildSmallButton(b, title: nil, image: nil) }
+        for b in [shapeButton, keepPatternButton, rinseButton] { buildSmallButton(b, title: nil, image: nil) }
         shapeButton.showsMenuAsPrimaryAction = true
         shapeButton.accessibilityLabel = "Sponge Shape"
         keepPatternButton.accessibilityLabel = "Keep Pattern"
         keepPatternButton.addAction(UIAction { [weak self] _ in self?.toggleKeepPattern() }, for: .touchUpInside)
+        rinseButton.accessibilityLabel = "Rinse Sponge"
+        rinseButton.addAction(UIAction { [weak self] _ in self?.rinseSponge() }, for: .touchUpInside)
     }
 
     /// A settings button: a small icon over a caption.
@@ -2407,6 +2414,25 @@ final class CanvasViewController: UIViewController {
         keepPatternButton.configuration?.image = UIImage(systemName: kept ? "pin.fill" : "pin")
         keepPatternButton.configuration?.baseForegroundColor = kept ? UIColor.tintColor : UIColor.secondaryLabel
         keepPatternButton.accessibilityValue = kept ? "On" : "Off"
+        updateRinseButton()
+    }
+
+    /// Rinse is dimmed while the sponge is clean.
+    private func updateRinseButton() {
+        let used = renderer?.spongeHolds == true || scratchRenderer?.spongeHolds == true
+        rinseButton.configuration?.title = "Rinse"
+        rinseButton.configuration?.image = UIImage(systemName: used ? "drop.fill" : "drop")
+        rinseButton.configuration?.baseForegroundColor = used ? UIColor.tintColor : UIColor.secondaryLabel
+        rinseButton.isEnabled = used
+        rinseButton.accessibilityValue = used ? "Used" : "Clean"
+    }
+
+    /// The sponge keeps the ink, paint and graphite it takes up from one
+    /// stroke to the next, on the page and on the scratch paper, until this.
+    private func rinseSponge() {
+        renderer?.rinseSponge()
+        scratchRenderer?.rinseSponge()
+        updateRinseButton()
     }
 
     private func setSpongeShape(_ shape: Float) {
@@ -2886,6 +2912,7 @@ final class CanvasViewController: UIViewController {
         densityScrub.isHidden = kind != .oil && kind != .sponge
         shapeButton.isHidden = kind != .sponge
         keepPatternButton.isHidden = kind != .sponge
+        rinseButton.isHidden = kind != .sponge
         updateSpongeOptions()
         solubleButton.isHidden = kind != .pencil
         updateSolubleOption()

@@ -56,6 +56,52 @@ do {
     check(!RecordedTool(kind: .pencil, radius: 2, load: 1, water: 0, presence: 0, color: .zero, seed: 0, invert: true).invert,
           "invert alone (not erasing) is not kept")
 }
+// The sponge keeps what it takes up from stroke to stroke until it is
+// rinsed: which strokes start so is written (flag 32, version 19), read
+// back, and kept right by a crop.
+do {
+    func stroke(_ d: StrokeDocument, x: ClosedRange<Float>, carries: Bool, at t: Double) {
+        let tool = RecordedTool(kind: .sponge, radius: 10, load: 0.8, water: 0, presence: 0, color: .zero, seed: 0.2,
+                                carries: carries)
+        let xs = Array(stride(from: x.lowerBound, through: x.upperBound, by: 20))
+        for (i, v) in xs.enumerated() {
+            let s = StylusSample(position: SIMD2(v, 50), force: 0.5, altitude: 1.2, azimuth: SIMD2(0, 1),
+                                 timestamp: t + Double(i) * 0.02)
+            if i == 0 { d.beginStroke(tool: tool, sample: s) } else { d.addSample(s) }
+        }
+        d.endStroke()
+    }
+    func carried(_ d: StrokeDocument) -> [Bool] {
+        d.events.compactMap { if case .stroke(let s) = $0 { return s.tool.carries } else { return nil } }
+    }
+    let version = { (d: Data) -> UInt32 in d.subdata(in: 4..<8).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) } }
+    let page = StrokeDocument(name: "s", size: SIMD2<Float>(1000, 100), scale: 1, surface: 0)
+    stroke(page, x: 40...80, carries: false, at: 0)
+    check(version(page.encoded()) < 19, "a clean sponge: the version older apps read")
+    stroke(page, x: 40...80, carries: true, at: 1)
+    check(version(page.encoded()) == 19, "a sponge that wasn't rinsed: version 19")
+    check(carried(try StrokeDocument.decode(page.encoded())) == [false, true], "which sponge strokes carry on comes back")
+    // Rinsed before the third stroke, which is far from the crop's region.
+    stroke(page, x: 800...860, carries: false, at: 2)
+    stroke(page, x: 40...80, carries: true, at: 3)
+    stroke(page, x: 40...80, carries: true, at: 4)
+    let near = page.cropped(origin: SIMD2(0, 0), size: SIMD2(100, 100), longEdge: 100, name: "C")
+    check(carried(near) == [false, true, false, true], "a crop that leaves out the stroke after a rinse keeps the rinse")
+    // Out of the region and back in: one stroke in two parts.
+    let trip = StrokeDocument(name: "p", size: SIMD2<Float>(1000, 100), scale: 1, surface: 0)
+    let tool = RecordedTool(kind: .sponge, radius: 10, load: 0.8, water: 0, presence: 0, color: .zero, seed: 0.2)
+    let path = Array(stride(from: Float(40), through: 600, by: 20)) + Array(stride(from: Float(580), through: 40, by: -20))
+    for (i, v) in path.enumerated() {
+        let s = StylusSample(position: SIMD2(v, 50), force: 0.5, altitude: 1.2, azimuth: SIMD2(0, 1), timestamp: Double(i) * 0.02)
+        if i == 0 { trip.beginStroke(tool: tool, sample: s) } else { trip.addSample(s) }
+    }
+    trip.endStroke()
+    let parts = trip.cropped(origin: SIMD2(0, 0), size: SIMD2(100, 100), longEdge: 100, name: "P")
+    check(carried(parts) == [false, true], "a sponge stroke cut in two goes on with what it holds")
+    check(!RecordedTool(kind: .ink, radius: 2, load: 1, water: 0, presence: 0, color: .zero, seed: 0, carries: true).carries
+            && !RecordedTool(kind: .sponge, radius: 2, load: 1, water: 0, presence: 0, color: .zero, seed: 0, erase: true,
+                             invert: true, carries: true).carries, "only a sponge at work carries")
+}
 // Imported brushes: a Procreate brush's settings read into a tip (as the
 // attached Platypus brush holds them), and their strokes written with the
 // tip (version 18) and read back.

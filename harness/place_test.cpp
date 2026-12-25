@@ -647,10 +647,10 @@ void wetPaintStaysWet(const std::string& dir)
         m.U.tool.kind = CARNET_TOOL_SPONGE;
         m.U.tool.radius = 12;
         m.U.tool.load = .8f;
-        m.oilBrushLoad(path[0], m.U.tool.load, CARNET_EXCHANGE_SPONGE);
+        m.spongeRinse();
         std::vector<float> was(m.oil.d.size());
         for (size_t i = 0; i < was.size(); ++i) was[i] = m.oil.d[i].w;
-        for (auto& d2 : path) m.brushDab(d2, CARNET_EXCHANGE_SPONGE);
+        for (auto& d2 : path) m.spongeDab(d2);
         double moved2 = 0;
         for (size_t i = 0; i < was.size(); ++i) moved2 += std::abs(m.oil.d[i].w - was[i]);
         std::printf("sponge over the placed paint: %.1f volume moved (of %.1f)\n", moved2, still);

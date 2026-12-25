@@ -668,9 +668,10 @@ struct ToolPreset: Codable, Equatable {
         g.setBlendMode(.normal)
     }
 
-    /// Holes through the sponge band, at the sizes the sponge prints them:
-    /// a cell of about 3 px for a soft kitchen sponge (softness 1) and 9 px,
-    /// gathered into lumps, for a hard sea sponge (softness 0).
+    /// Holes through the sponge band, fine for a soft kitchen sponge
+    /// (softness 1) and coarse, gathered into lumps, for a hard sea sponge
+    /// (softness 0). The hard sponge's are smaller than it prints them
+    /// (SPONGE_SEA_CELL), to fit the band.
     private func punchSpongeHoles(in g: CGContext, size: CGSize, displayScale: CGFloat) {
         let soft = CGFloat(min(max(paintDensity, 0), 1))
         let px = 1 / max(displayScale, 1)

@@ -168,11 +168,10 @@ int main(int argc, char** argv)
                 if (inkMixes) e.brushDab(d, CARNET_EXCHANGE_INK, time);
             }
         } else if (tool == CARNET_TOOL_SPONGE) {
-            // As Renderer: the sponge drinks wet ink, then smears wet ink and
-            // paint and smudges pencil, starting clean each stroke.
-            if ((flags & 1) && !dabs.empty()) e.oilBrushLoad(dabs[0], load, CARNET_EXCHANGE_SPONGE);
-            e.inkDeposit(dabs, time);
-            for (const CarnetDab& d : dabs) e.brushDab(d, CARNET_EXCHANGE_SPONGE, time);
+            // As Renderer: the sponge keeps what it took up from stroke to
+            // stroke (CARNET_SPONGE_RINSE: clean each time).
+            if ((flags & 1) && !dabs.empty()) { if (getenv("CARNET_SPONGE_RINSE")) e.spongeRinse(); else e.spongeSoak(); }
+            for (const CarnetDab& d : dabs) e.spongeDab(d, time);
         } else if (tool == CARNET_TOOL_OIL) {
             // As Renderer: a stroke that resumes part-way loads what was left.
             if ((flags & 1) && !dabs.empty())

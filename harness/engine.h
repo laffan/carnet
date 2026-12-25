@@ -39,7 +39,10 @@ struct Engine {
     CarnetUniforms U{};          // canvas-wide fields kept here
     Tex4 paper, base, surf, oil, ink, inkNext, stain, lead, soluble;
     Tex4 cWater, cPaper, cField, cFieldNext;
-    Tex4 brushA, brushB, brushInkA, brushInkB, brushLeadA, brushLeadB;
+    Tex4 brushA, brushB, brushInkA, brushInkB;
+    // What the sponge holds, kept from stroke to stroke.
+    Tex4 spongeA, spongeB, spongeInkA, spongeInkB, spongeLeadA, spongeLeadB;
+    bool spongeClean = true;
     uint32_t frameSeed = 1;
 
     // Mirror of InkScheduler.
@@ -74,7 +77,12 @@ struct Engine {
     std::vector<uint8_t> stirTiles;
     void beginInkStroke(double now) { stirTiles = trackedWithHalo(now); }
     void oilBrushLoad(const CarnetDab& first, float load, int mode = CARNET_EXCHANGE_OIL);
-    void brushDab(const CarnetDab& d, int mode, double now = 0);    // k_oilBrush + k_oilCanvas (oil, ink or sponge)
+    void brushDab(const CarnetDab& d, int mode, double now = 0);    // k_oilBrush + k_oilCanvas (oil or ink)
+    // The sponge (Renderer: encodeSponge). A stroke starts with spongeSoak()
+    // (what it holds soaks through it) or spongeRinse() (it is clean).
+    void spongeRinse();
+    void spongeSoak();                                              // k_spongeSoak
+    void spongeDab(const CarnetDab& d, double now = 0);              // k_spongeHeld + k_spongeCanvas
     void oilDab(const CarnetDab& d, double now = 0) { brushDab(d, CARNET_EXCHANGE_OIL, now); }
     void solventDab(const CarnetDab& d);                             // k_solvent
     // k_invert: the tool as U.tool has it, inverted, over every kind of mark.

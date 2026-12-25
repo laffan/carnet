@@ -126,3 +126,22 @@ if os.path.exists(f'{out}/trim_trimmed_0.png'):
     d.text((6, a.height + pad + 5), 'Only the stretches near the box (resumed with the brush state they had there)', fill=ink)
     sheet.paste(b, (0, a.height + 2 * pad))
     sheet.save(f'{docs}/crop-trim.jpg', quality=90)
+
+# The sponge on each medium (make sponge)
+if os.path.exists(f'{out}/sponge_dab_s0_dry.png'):
+    parts = [[('dab_s0_dry', 'Dabbed on wet ink, then pressed four times on clean paper'),
+              ('wipe_s0_dry', 'Wiped down through two wet strokes')],
+             [('oil_s0', 'Pressed into wet paint and on paper; dragged down through three colours'),
+              ('marker_s0', 'Across marker: under a wet wash (left), dragging paint over it (right)')],
+             [('pencil_s0', 'Pencil 8B to 6H: soft sponge above, hard sea sponge below')]]
+    rows = [[(Image.open(f'{out}/sponge_{n}.png').convert('RGB'), t) for n, t in row] for row in parts]
+    pad = 22
+    sheet = Image.new('RGB', (max(sum(i.width + 6 for i, _ in r) - 6 for r in rows),
+                              sum(max(i.height for i, _ in r) + pad for r in rows)), grey)
+    d = ImageDraw.Draw(sheet); y = 0
+    for r in rows:
+        x = 0
+        for im, label in r:
+            d.text((x + 6, y + 5), label, fill=ink); sheet.paste(im, (x, y + pad)); x += im.width + 6
+        y += max(i.height for i, _ in r) + pad
+    sheet.save(f'{docs}/sponge.jpg', quality=90)

@@ -16,7 +16,7 @@ void check(bool passes, const char* message)
     ++failures;
 }
 
-CarnetDab contact(float x, float y, float pressure)
+CarnetDab contact(float x, float y, float pressure, float seed = 0.271f)
 {
     CarnetDab d{};
     d.pos = {x, y};
@@ -25,7 +25,7 @@ CarnetDab contact(float x, float y, float pressure)
     d.altitude = 1.45f;
     d.pressure = pressure;
     d.reservoir = 1;
-    d.seed = 0.271f;
+    d.seed = seed;
     return d;
 }
 
@@ -471,7 +471,7 @@ void sponge()
         for (int i = 0; i < 30; ++i) {
             auto d = contact(48, 32, .7f);
             d.dt = 1.0f / 120;
-            e.inkDeposit({d}, .1);
+            e.spongeDab(d, .1);
             if (i % 2) e.inkSimStep(1.0f / 60);
         }
         double water1 = sum(true, 6), pigment1 = sum(false, 1e9);
@@ -493,7 +493,7 @@ void sponge()
 // with neither ink nor water blots wet ink up without smearing it.
 void spongeSmears()
 {
-    auto drag = [](Engine& e, int mode, float x0, float x1, float y, float radius) {
+    auto drag = [](Engine& e, bool sponge, float x0, float x1, float y, float radius) {
         std::vector<CarnetDab> path;
         for (float x = x0; x <= x1; x += 3) {
             auto d = contact(x, y, .8f);
@@ -504,12 +504,14 @@ void spongeSmears()
             path.push_back(d);
         }
         e.U.tool.radius = radius;
-        e.U.tool.kind = mode == CARNET_EXCHANGE_SPONGE ? CARNET_TOOL_SPONGE : CARNET_TOOL_INK;
-        e.oilBrushLoad(path[0], e.U.tool.load, mode);
+        e.U.tool.kind = sponge ? CARNET_TOOL_SPONGE : CARNET_TOOL_INK;
+        if (sponge) e.spongeRinse();
+        else e.oilBrushLoad(path[0], e.U.tool.load, CARNET_EXCHANGE_INK);
         e.beginInkStroke(.1);
         for (auto& d : path) {
+            if (sponge) { e.spongeDab(d, .1); continue; }
             e.inkDeposit({d}, .1);
-            e.brushDab(d, mode, .1);
+            e.brushDab(d, CARNET_EXCHANGE_INK, .1);
         }
     };
     // Region sums: inside the original mark (x < 50) and beyond it.
@@ -530,7 +532,7 @@ void spongeSmears()
         double in0, beyond0, in1, beyond1;
         split(e, g, in0, beyond0);
         e.U.tool.load = .8f;
-        drag(e, CARNET_EXCHANGE_SPONGE, 20, 80, 24, 12);
+        drag(e, true, 20, 80, 24, 12);
         split(e, g, in1, beyond1);
         std::printf("sponge on pencil: graphite beyond the hatching %.1f -> %.1f, in it %.1f -> %.1f\n",
                     beyond0, beyond1, in0, in1);
@@ -561,7 +563,7 @@ void spongeSmears()
         double in0, beyond0, in1, beyond1;
         split(e, v, in0, beyond0);
         e.U.tool.load = .8f;
-        drag(e, CARNET_EXCHANGE_SPONGE, 20, 80, 24, 14);
+        drag(e, true, 20, 80, 24, 14);
         split(e, v, in1, beyond1);
         // Mixed: the smear beyond holds both the blue and the red.
         double red = 0, blue = 0;
@@ -578,8 +580,10 @@ void spongeSmears()
     }
     {   // Its face: a sponge pressed into wet paint prints its holes,
         // fine for a soft kitchen sponge, coarse for a hard sea sponge.
-        double lag[2], spread[2];
-        for (int hard = 0; hard < 2; ++hard) {
+        double lag[2]{}, spread[2]{};
+        const int prints = 6;
+        for (int k = 0; k < 2 * prints; ++k) {
+            int hard = k % 2;
             Engine e;
             e.init(96, 96, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
             e.U.tool.kind = CARNET_TOOL_OIL;
@@ -603,9 +607,9 @@ void spongeSmears()
             e.U.tool.paintDensity = hard ? 0.0f : 1.0f;
             auto d = contact(48, 48, .8f);
             d.dt = 1.0f / 120;
-            d.seed = .37f;
-            e.oilBrushLoad(d, e.U.tool.load, CARNET_EXCHANGE_SPONGE);
-            for (int i = 0; i < 4; ++i) e.brushDab(d, CARNET_EXCHANGE_SPONGE, .1);
+            d.seed = .07f + .15f * float(k / 2);
+            e.spongeRinse();
+            for (int i = 0; i < 12; ++i) e.spongeDab(d, .1);
             // Paint left in the middle of the print: its spread, and how alike
             // neighbours 2 px apart are (high when the holes are large).
             double n = 0, m = 0, m2 = 0, c = 0;
@@ -615,15 +619,15 @@ void spongeSmears()
             }
             m /= n;
             double var = m2 / n - m * m;
-            spread[hard] = std::sqrt(std::max(var, 0.0)) / std::max(m, 1e-6);
-            lag[hard] = var > 0 ? (c / n - m * m) / var : 0;
+            spread[hard] += std::sqrt(std::max(var, 0.0)) / std::max(m, 1e-6) / prints;
+            lag[hard] += (var > 0 ? (c / n - m * m) / var : 0) / prints;
         }
         std::printf("sponge print in wet paint: spread %.2f soft, %.2f hard; likeness 2 px apart %.2f soft, %.2f hard\n",
                     spread[0], spread[1], lag[0], lag[1]);
         check(spread[0] > .1 && spread[1] > .1, "a sponge's face prints a texture into wet paint");
         check(lag[1] > lag[0] + .2, "a hard sea sponge prints coarser than a soft kitchen sponge");
     }
-    for (int mode : {CARNET_EXCHANGE_SPONGE, CARNET_EXCHANGE_INK}) {
+    for (bool sponge : {true, false}) {
         // Wet ink: the sponge smears it on; an empty dry brush lifts it.
         Engine e;
         e.init(100, 48, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
@@ -637,12 +641,12 @@ void spongeSmears()
         auto m = [&](int x, int y) { return double(e.ink.read(x, y).x + e.stain.read(x, y).x); };
         double in0, beyond0, in1, beyond1;
         split(e, m, in0, beyond0);
-        e.U.tool.load = mode == CARNET_EXCHANGE_SPONGE ? .8f : 0.0f;
+        e.U.tool.load = sponge ? .8f : 0.0f;
         e.U.tool.water = 0;
-        drag(e, mode, 14, 80, 24, 10);
+        drag(e, sponge, 14, 80, 24, 10);
         for (int i = 0; i < 1800 && e.inkActive(); ++i) e.inkSimStep(1.0f / 60);
         split(e, m, in1, beyond1);
-        if (mode == CARNET_EXCHANGE_SPONGE) {
+        if (sponge) {
             std::printf("sponge through wet ink: pigment beyond %.2f -> %.2f, in the stroke %.2f -> %.2f\n",
                         beyond0, beyond1, in0, in1);
             check(beyond1 > beyond0 + .03 * in0, "a sponge smears wet ink along the stroke");
@@ -653,6 +657,289 @@ void spongeSmears()
             check(beyond1 < beyond0 + .01 * in0, "an empty dry ink brush does not smear what it lifts");
         }
     }
+}
+
+// What a sponge holds, summed over it, in canvas pixels' worth: channel 0
+// pigment (all three), 3 water; paint and graphite amounts.
+double held(const Tex4& t, float radius, int channel)
+{
+    double s = 0;
+    for (const float4& v : t.d) s += channel == 3 ? v.w : v.x + v.y + v.z;
+    return s * 4 * radius * radius / double(t.d.size());
+}
+
+// A sponge pressed for a sixth of a second at (x, y).
+void press(Engine& e, float x, float y, float seed, float& t, float pressure = .75f)
+{
+    e.spongeSoak();
+    for (int i = 0; i < 20; ++i) {
+        auto d = contact(x, y, pressure * std::min(1.0f, std::min(i + .5f, 19.5f - i) / 4));
+        d.dt = 1.0f / 120;
+        d.seed = seed;
+        e.spongeDab(d, t);
+        t += 1.0f / 120;
+        e.inkFrame(t);
+    }
+}
+
+// Dabbing wet ink: some of its colour comes off and stays in the sponge,
+// none is lost, and it prints on clean paper, paler each time, until the
+// sponge is rinsed.
+void spongeHolds()
+{
+    for (int surface : {CARNET_SURFACE_FLAT, CARNET_SURFACE_WATERCOLOR}) {
+        Engine e;
+        e.init(420, 70, surface, 264.0f / 25.4f);
+        e.U.tool.kind = CARNET_TOOL_INK;
+        e.U.tool.radius = 22;
+        e.U.tool.load = .7f;
+        e.U.tool.water = .5f;
+        e.U.tool.color = {.012f, .02f, .06f, 1};
+        float t = 0;
+        e.inkDeposit(inkLine(14, 100, 35, .9f), 0);
+        for (int i = 0; i < 24; ++i) { t += 1.0f / 120; e.inkFrame(t); }
+        auto pigment = [&](int x0, int x1) {
+            double s = 0;
+            for (int y = 0; y < e.H; ++y) for (int x = x0; x < x1; ++x) {
+                float4 a = e.ink.read(x, y), b = e.stain.read(x, y);
+                s += a.x + a.y + a.z + b.x + b.y + b.z;
+            }
+            return s;
+        };
+        double all0 = pigment(0, e.W), under0 = pigment(44, 72);
+        e.U.tool.kind = CARNET_TOOL_SPONGE;
+        e.U.tool.radius = 20;
+        e.U.tool.load = .8f;
+        e.U.tool.paintDensity = .7f;
+        e.spongeRinse();
+        press(e, 58, 35, .37f, t);
+        double under1 = pigment(44, 72), inSponge = held(e.spongeInkA, 20, 0);
+        double all1 = pigment(0, e.W) + inSponge;
+        // The same face each time (Keep Pattern): another touches more of
+        // the paper, or less.
+        double print[3];
+        for (int k = 0; k < 3; ++k) {
+            float x = 180 + 70 * float(k);
+            press(e, x, 35, .11f, t);
+            print[k] = pigment(int(x) - 30, int(x) + 30);
+        }
+        double all2 = pigment(0, e.W) + held(e.spongeInkA, 20, 0);
+        e.spongeRinse();
+        press(e, 390, 35, .5f, t);
+        double rinsed = pigment(360, e.W);
+        std::printf("sponge dabbed on wet ink, surface %d: colour under it %.0f -> %.0f, %.0f in the sponge; "
+                    "prints %.0f, %.0f, %.0f, rinsed %.0f; all ink %.0f -> %.0f -> %.0f\n",
+                    surface, under0, under1, inSponge, print[0], print[1], print[2], rinsed, all0, all1, all2);
+        check(under1 < under0 * .8 && under1 > under0 * .2, "a dab lifts some of a wet stroke's colour, not all");
+        check(inSponge > (under0 - under1) * .5, "the colour a dab lifts stays in the sponge");
+        check(print[0] > .1 * inSponge && print[0] > print[1] * 1.1 && print[1] > print[2] * 1.1 && print[2] > 0,
+              "the sponge prints what it holds, paler each time");
+        check(rinsed == 0, "a rinsed sponge prints nothing");
+        check(std::abs(all1 - all0) < .02 * all0 && std::abs(all2 - all0) < .03 * all0,
+              "ink the sponge moves is neither made nor lost");
+    }
+}
+
+// Marker lines, and ink that has dried, under a wet wash: the sponge takes
+// the wash and leaves them.
+void spongeLeavesDryMarks()
+{
+    for (bool marker : {true, false}) {
+        double left[2][2];
+        for (bool wash : {false, true}) {
+            Engine e;
+            e.init(130, 80, CARNET_SURFACE_WATERCOLOR, 264.0f / 25.4f);
+            e.U.tool.color = {.45f, .02f, .02f, 1};
+            if (marker) {
+                e.U.tool.kind = CARNET_TOOL_MARKER;
+                e.U.tool.radius = 7;
+                e.U.tool.load = .85f;
+                std::vector<CarnetDab> line;
+                for (float y = 5; y <= 75; y += 1.5f) {
+                    auto d = contact(65, y, .8f, .5f);
+                    d.dir = carnet::f2(0, 1);
+                    d.ds = 1.5f;
+                    d.travel = y - 5;
+                    line.push_back(d);
+                }
+                e.marker(line);
+            } else {
+                e.U.tool.kind = CARNET_TOOL_INK;
+                e.U.tool.radius = 7;
+                e.U.tool.load = 1;
+                e.U.tool.water = .2f;
+                e.inkDeposit(inkLine(20, 110, 40, .9f), 0);
+                for (int i = 0; i < 30; ++i) e.inkSimStep(1.0f / 60);
+                e.dryAll();
+            }
+            auto stain0 = e.stain.d;
+            float t = 0;
+            if (wash) {
+                e.U.tool.kind = CARNET_TOOL_INK;
+                e.U.tool.radius = 26;
+                e.U.tool.load = .4f;
+                e.U.tool.water = .8f;
+                e.U.tool.color = {.02f, .09f, .45f, 1};
+                e.inkDeposit(inkLine(20, 110, 40, .9f), 0);
+                for (int i = 0; i < 60; ++i) { t += 1.0f / 120; e.inkFrame(t); }
+            }
+            e.U.tool.kind = CARNET_TOOL_SPONGE;
+            e.U.tool.radius = 18;
+            e.U.tool.load = 1;
+            e.U.tool.paintDensity = .7f;
+            e.spongeRinse();
+            for (int pass = 0; pass < 3; ++pass) {
+                e.spongeSoak();
+                for (float x = 20; x <= 110; x += 2) {
+                    auto d = contact(x, 40, .9f, .3f);
+                    d.ds = 2;
+                    d.dt = 1.0f / 240;
+                    d.travel = x - 20;
+                    e.spongeDab(d, t);
+                    t += 1.0f / 240;
+                    e.inkFrame(t);
+                }
+            }
+            // The mark is red: its density in green and blue less any wash's.
+            double was = 0, now = 0;
+            for (size_t i = 0; i < stain0.size(); ++i) {
+                if (stain0[i].y < .5f) continue;
+                was += stain0[i].y;
+                now += std::min(e.stain.d[i].y, stain0[i].y);
+            }
+            left[wash][0] = was;
+            left[wash][1] = now;
+        }
+        std::printf("sponge over %s: %.1f%% of it left dry, %.1f%% scrubbed under a wet wash\n",
+                    marker ? "marker" : "dried ink", left[0][1] / left[0][0] * 100, left[1][1] / left[1][0] * 100);
+        check(left[0][1] == left[0][0], marker ? "a sponge leaves marker alone" : "a sponge leaves dry ink alone");
+        check(left[1][1] > .97 * left[1][0], marker ? "a sponge lifting a wash off marker leaves the marker"
+                                                    : "a sponge lifting a wash off dried ink leaves the dried ink");
+    }
+}
+
+// Pencil by grade and by sponge: soft leads smudge, hard ones hardly do; a
+// soft sponge smudges evenly, a hard one in streaks. Nothing is made or lost.
+void spongeOnGrades()
+{
+    const char* names[3] = {"8B", "HB", "6H"};
+    float grades[3] = {0, 8.0f / 15, 1};
+    double beyond[2][3], streaks[2]{};
+    for (int hard = 0; hard < 2; ++hard) {
+        for (int g = 0; g < 3; ++g) {
+            Engine e;
+            e.init(110, 60, CARNET_SURFACE_GRAPH, 264.0f / 25.4f);
+            e.U.tool.kind = CARNET_TOOL_PENCIL;
+            e.U.tool.radius = 4;
+            e.U.tool.load = 1;
+            e.U.tool.hardness = grades[g];
+            e.U.tool.color = {.004f, .0043f, .0052f, 1};
+            for (int row = 10; row <= 50; row += 4) e.pencil(inkLine(8, 50, float(row), .75f));
+            e.U.tool.hardness = 0;
+            double all = 0, past = 0, sponge = 0;
+            for (const float4& v : e.surf.d) all += v.x;
+            e.U.tool.kind = CARNET_TOOL_SPONGE;
+            e.U.tool.radius = 18;
+            e.U.tool.load = .8f;
+            e.U.tool.paintDensity = hard ? 0.0f : 1.0f;
+            e.spongeRinse();
+            for (float x = 24; x <= 82; x += 1.8f) {
+                auto d = contact(x, 30, .8f, .3f);
+                d.ds = 1.8f;
+                d.dt = 1.0f / 240;
+                d.travel = x - 24;
+                e.spongeDab(d, 0);
+            }
+            double after = 0;
+            for (int y = 0; y < e.H; ++y) for (int x = 0; x < e.W; ++x) {
+                double v = e.surf.read(x, y).x;
+                after += v;
+                if (x >= 58) past += v;
+            }
+            for (const float4& v : e.spongeLeadA.d) sponge += v.w;
+            sponge *= 4 * 18.0 * 18.0 / double(e.spongeLeadA.d.size());
+            beyond[hard][g] = past / all;
+            check(std::abs(after + sponge - all) < .02 * all, "a smudge makes no graphite and loses none");
+            if (g == 0) {
+                // Unevenness across the smudge, averaged along it.
+                double m = 0, m2 = 0;
+                int n = 0;
+                for (int y = 22; y < 38; ++y, ++n) {
+                    double r = 0;
+                    for (int x = 60; x < 78; ++x) r += e.surf.read(x, y).x;
+                    m += r; m2 += r * r;
+                }
+                m /= n;
+                streaks[hard] = std::sqrt(std::max(m2 / n - m * m, 0.0)) / std::max(m, 1e-9);
+            }
+        }
+        std::printf("%s sponge on pencil, share of the graphite smudged past the hatching: %s %.2f%%, %s %.2f%%, %s %.2f%%\n",
+                    hard ? "hard" : "soft", names[0], beyond[hard][0] * 100, names[1], beyond[hard][1] * 100,
+                    names[2], beyond[hard][2] * 100);
+        check(beyond[hard][0] > 1.5 * beyond[hard][1] && beyond[hard][1] > 3 * beyond[hard][2],
+              "a soft lead smudges more than HB, and HB far more than a hard lead");
+    }
+    std::printf("unevenness across an 8B smudge: %.2f soft sponge, %.2f hard\n", streaks[0], streaks[1]);
+    check(streaks[1] > 1.5 * streaks[0], "a hard sponge smudges in streaks, a soft one evenly");
+}
+
+// Wet paint: smeared, not blurred. Past the stroke it stays opaque where it
+// is laid, in streaks; all of it is on the canvas or in the sponge, and the
+// sponge prints it on the next press.
+void spongeSmearsOil()
+{
+    Engine e;
+    e.init(200, 80, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+    e.U.tool.kind = CARNET_TOOL_OIL;
+    e.U.tool.radius = 26;
+    e.U.tool.load = 1;
+    e.U.tool.bristles = 30;
+    e.U.tool.color = carnet::f4(.6f, .05f, .03f, 1);
+    std::vector<CarnetDab> stroke;
+    for (float x = 14; x <= 54; x += 2) {
+        auto d = contact(x, 40, .9f);
+        d.ds = 2;
+        d.dt = 1.0f / 120;
+        d.reservoir = 1;
+        stroke.push_back(d);
+    }
+    e.oilBrushLoad(stroke[0], 1);
+    for (auto& d : stroke) e.oilDab(d);
+    double all = 0;
+    for (const float4& v : e.oil.d) all += v.w;
+    e.U.tool.kind = CARNET_TOOL_SPONGE;
+    e.U.tool.radius = 20;
+    e.U.tool.load = .8f;
+    e.U.tool.paintDensity = .7f;
+    e.spongeRinse();
+    for (float x = 40; x <= 130; x += 2) {
+        auto d = contact(x, 40, .8f, .3f);
+        d.ds = 2;
+        d.dt = 1.0f / 240;
+        d.travel = x - 40;
+        e.spongeDab(d, 0);
+    }
+    double after = 0, most = 0, least = 1, sponge = 0;
+    for (const float4& v : e.oil.d) after += v.w;
+    for (const float4& v : e.spongeA.d) sponge += v.w;
+    sponge *= 4 * 20.0 * 20.0 / double(e.spongeA.d.size());
+    for (int y = 28; y < 52; ++y) {
+        double c = 0;
+        for (int x = 90; x < 102; ++x) c += carnet::oilCoverage(e.oil.read(x, y).w) / 12;
+        most = std::max(most, c);
+        least = std::min(least, c);
+    }
+    float t = 0;
+    auto wet0 = e.oil.d;
+    press(e, 175, 40, .6f, t);
+    double printed = 0;
+    for (int y = 0; y < e.H; ++y) for (int x = 154; x < e.W; ++x) printed += e.oil.read(x, y).w - wet0[size_t(y * e.W + x)].w;
+    std::printf("sponge smearing paint: %.0f on the canvas -> %.0f and %.0f in the sponge; a radius past the stroke "
+                "its streaks cover %.0f%% to %.0f%%; %.1f printed by the next press\n",
+                all, after, sponge, least * 100, most * 100, printed);
+    check(std::abs(after + sponge - all) < .02 * all, "smeared paint is neither made nor lost");
+    check(most > .6 && least < most * .6, "a smear lays opaque streaks, not a haze");
+    check(printed > 1, "the sponge prints the paint it holds");
 }
 
 // Dry time: slower drying keeps a stroke wet for longer.
@@ -1055,6 +1342,10 @@ int main()
     waterBlend();
     sponge();
     spongeSmears();
+    spongeHolds();
+    spongeLeavesDryMarks();
+    spongeOnGrades();
+    spongeSmearsOil();
     dryTime();
     mottling();
     resolutionMatch();
