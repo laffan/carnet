@@ -2650,30 +2650,6 @@ final class Renderer: NSObject, MTKViewDelegate {
         return CGPoint(x: CGFloat(q.x) / scale, y: CGFloat(q.y) / scale)
     }
 
-    #if canImport(UIKit)
-    /// The page's outline on screen (UIKit points, the canvas view's
-    /// coordinates): where it lies at its zoom, turned with it, its
-    /// corners rounded as shown. Nil before the
-    /// canvas is laid out.
-    func pageOutline(scale: CGFloat) -> UIBezierPath? {
-        let f = displayFrame()
-        guard f.z > f.x, f.w > f.y, scale > 0 else { return nil }
-        let k = 1 / Float(scale)
-        let rect = CGRect(x: CGFloat(f.x * k), y: CGFloat(f.y * k), width: CGFloat((f.z - f.x) * k),
-                          height: CGFloat((f.w - f.y) * k))
-        let r = min(CGFloat(cornerRadius * k), min(rect.width, rect.height) / 2)
-        let path = UIBezierPath(roundedRect: rect, cornerRadius: max(r, 0))
-        if viewTurn != 0 {
-            let o = turnPivot() * k
-            var t = CGAffineTransform(translationX: CGFloat(o.x), y: CGFloat(o.y))
-            t = t.rotated(by: CGFloat(viewTurn))
-            t = t.translatedBy(x: CGFloat(-o.x), y: CGFloat(-o.y))
-            path.apply(t)
-        }
-        return path
-    }
-    #endif
-
     /// Zoom by `factor` keeping the canvas point under `viewPoint` fixed.
     func zoom(by factor: Float, around viewPoint: CGPoint, scale: CGFloat) {
         guard canvasWidth > 0 else { return }

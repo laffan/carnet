@@ -480,6 +480,51 @@ func blendScenario() -> [Action] {
     return a
 }
 
+/// Ink through paint of its own colour, which must stay that colour. Left:
+/// a disc of wet red oil with a stroke of the same red ink down through it.
+/// Right: bands of six colours of oil (the top ones wet, the bottom ones
+/// dried first), each crossed by ink of its own colour (left) and by black
+/// ink (right).
+func sameColourScenario() -> [Action] {
+    var a: [Action] = []
+    let red = color(150, 40, 28)
+    let bands = [red, color(40, 80, 170), color(128, 128, 128), color(240, 170, 180), color(110, 150, 70),
+                 color(92, 52, 22)]
+    let across: (Int, Float) -> SIMD2<Float> = { i, x in SIMD2(420 + Float(i) * 160 + x, 0) }
+    func oilBands(_ y: Float) -> [Action] {
+        bands.indices.map { i in
+            .stroke(StrokeSpec(tool: .oil, radius: 38, color: bands[i], duration: 0.7,
+                               path: line(across(i, 20) + SIMD2(0, y), across(i, 110) + SIMD2(0, y)),
+                               pressure: { _ in 0.85 }))
+        }
+    }
+    func inkThrough(_ y: Float) -> [Action] {
+        bands.indices.flatMap { i in
+            [(Float(35), bands[i]), (95, color(13, 14, 17))].map { x, c in
+                .stroke(StrokeSpec(tool: .ink, radius: 11, load: 0.75, water: 0.6, presence: 0.61, color: c,
+                                   duration: 0.5, path: line(across(i, x) + SIMD2(0, y - 75), across(i, x) + SIMD2(0, y + 75)),
+                                   pressure: { _ in 0.7 }))
+            }
+        }
+    }
+    a += oilBands(330)
+    a.append(.dry)
+    a += oilBands(120)
+    a.append(.stroke(StrokeSpec(tool: .oil, radius: 50, color: red, duration: 3,
+                                path: { t in
+                                    let r = 70 * t, th = t * 5 * 2 * Float.pi
+                                    return SIMD2(190 + r * cos(th), 225 + r * sin(th))
+                                }, pressure: { _ in 0.8 })))
+    a.append(.stroke(StrokeSpec(tool: .ink, radius: 50, load: 0.75, water: 0.6, presence: 0.61, color: red,
+                                duration: 0.9, path: line(SIMD2(185, 30), SIMD2(205, 425)), pressure: bell(0.5, 0.8))))
+    a += inkThrough(120)
+    a += inkThrough(330)
+    a.append(.snapshot(0))
+    a.append(.wait(8))
+    a.append(.snapshot(1))
+    return a
+}
+
 /// One set of marks shown on each paper in turn: graphite and coloured
 /// pencil, an ink wash and line, oil paint. The paper changes underneath.
 func paperSwitchScenario() -> [Action] {
@@ -680,6 +725,7 @@ switch args[1] {
 case "swatch": sim = Simulator(width: 300, height: 90)
 case "flow": sim = Simulator(width: 160, height: 64)
 case "blend": sim = Simulator(width: 640, height: 270)
+case "same-colour": sim = Simulator(width: 1380, height: 450)
 case "papers": sim = Simulator(width: 600, height: 230)
 case "stamps": sim = Simulator(width: 800, height: 560)
 case "trim": sim = Simulator(width: 800, height: 300)
@@ -695,6 +741,7 @@ case "wash": sim.run(washScenario())
 case "flow": sim.run(flowScenario())
 case "interact": sim.run(interactScenario())
 case "blend": sim.run(blendScenario())
+case "same-colour": sim.run(sameColourScenario())
 case "papers": sim.run(paperSwitchScenario())
 case "stamps": sim.run(stampScenario())
 case "markers": sim.run(markerScenario())

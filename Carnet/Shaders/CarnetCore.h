@@ -207,6 +207,83 @@ SPL_INLINE float3 inkBodyOver(float3 col, float3 dens, float body, float cover)
     return max(col, lerp(col, inkBodyColor(dens, body), cover));
 }
 
+// Ink over a coat that hides the paper (paint). On white paper a dye's
+// density is its colour, and more of it is darker. A coat already has a
+// colour, and multiplying the two would turn ink over paint of its own
+// colour to that colour squared: nearly black for any deep colour. Pigment
+// in or on a coat of the same pigment changes nothing, however much there
+// is. So the ink is compared, at its full strength, with the coat, and the
+// part of it the coat already has is left out; the rest tints the coat as
+// ink does paper. Blue over yellow goes green, black over red goes dark,
+// and blue in white paint tells until the paint is as blue as the ink.
+
+// The ink at full strength (the density of the colour picked for it), from
+// what of it lies there: dye `all` and scattering ink `body`. The dye alone
+// could be a thin film of a deep ink or a thick one of a light ink, but a
+// light ink has its share of body with it (inkScatter) and a deep one has
+// none, and only one depth of this hue fits the two. body < 0: not known
+// (dye on a brush). w is how
+// sure it is that the ink could be the colour of a coat: a grey dye with no
+// body is black ink thinned, which darkens whatever it is laid over.
+SPL_CONSTANT float INK_FULL_MOST   = 5.8f;   // no ink is deeper (inkDensity)
+SPL_CONSTANT float INK_FULL_UNSEEN = 1.0f;   // at least this, not knowing
+
+SPL_INLINE float4 inkFull(float3 all, float body)
+{
+    float3 p = max(all, float3(0.0f));
+    float most = max(p.x, max(p.y, p.z));
+    if (most <= 1e-5f) return float4(0.0f);
+    float3 dir = p / most;
+    float m = 0.0f;
+    if (body >= 0.0f) {
+        // Halving steps up from nothing, the colour kept as a product so
+        // that each costs a square root.
+        float ratio = body / most;
+        float step = INK_FULL_MOST;
+        float3 by = exp(-dir * step);
+        float3 col = float3(1.0f);
+        for (int i = 0; i < 8; ++i) {
+            step *= 0.5f;
+            by = sqrt(by);
+            float3 next = col * by;
+            if (inkScatter(next) > ratio * (m + step)) { col = next; m += step; }
+        }
+        // No ink of this hue is deep enough to have so little body.
+        if (body <= 0.0f && m > INK_FULL_MOST - 0.1f) m = 0.0f;
+    }
+    if (m <= 0.0f) m = max(most, INK_FULL_UNSEEN);
+    float chroma = 1.0f - min(dir.x, min(dir.y, dir.z));
+    float sure = max(smoothstep(0.08f, 0.30f, chroma),
+                     smoothstep(0.0f, 0.004f, max(body, 0.0f) / (p.x + p.y + p.z)));
+    return f4(dir * m, sure);
+}
+
+// What ink of density `dens` adds to the density of a coat; `full` from
+// inkFull. The coat has as much of the ink's colour as it has in all three
+// channels, up to the whole of it.
+SPL_INLINE float3 inkOnCoat(float3 coat, float3 dens, float4 full)
+{
+    float3 f = full.xyz;
+    float most = max(f.x, max(f.y, f.z));
+    if (most <= 0.0f) return max(dens, float3(0.0f));
+    float3 d = inkDensity(coat);
+    float tol = 0.02f * most;   // a channel neither of them takes from
+    float3 q = (f + float3(tol)) / (d + float3(tol));
+    float own = min(1.0f, min(q.x, min(q.y, q.z)));
+    return max(dens, float3(0.0f)) * max(f - d * (own * full.w), float3(0.0f)) / max(f, float3(1e-4f));
+}
+
+// The look of ink (density `dens`, scattering `body`) over `col`, of which
+// `coat` (0..1) is a coat of paint and the rest paper. `all` is all the dye
+// there, which the body has its colour from: the dye still in the film
+// counts, even where only the settled ink is being laid.
+SPL_INLINE float3 inkOver(float3 col, float3 dens, float3 all, float body, float coat, float4 full)
+{
+    float3 o = col * exp(-max(dens, float3(0.0f)));
+    if (coat > 0.0f) o = lerp(o, col * exp(-inkOnCoat(col, dens, full)), saturate(coat));
+    return inkBodyOver(o, all, body, inkBodyCover(body));
+}
+
 // ---------------------------------------------------------------------------
 // Kubelka-Munk spectral mixing
 // ---------------------------------------------------------------------------
@@ -1495,24 +1572,55 @@ SPL_INLINE InkLocalOut inkLocal(float h, float3 p, float3 stain, float open, flo
     return o;
 }
 
+// How strongly ink worked into paint tints it, against the same ink lying
+// on top: the thinner the paint, the more, down to INK_TINT_THIN. Thinner
+// still it stays there, or a trace of paint dragged out over the paper
+// would turn black in any ink.
+SPL_CONSTANT float INK_TINT_THIN = 0.2f;
+
+SPL_INLINE float inkTintStrength(float volume)
+{
+    return 0.6f / max(volume, INK_TINT_THIN);
+}
+
+// Paint with ink of density `dens` worked in (`full` from inkFull).
+SPL_INLINE float3 inkTint(float3 paint, float volume, float3 dens, float4 full)
+{
+    return paint * exp(-inkOnCoat(paint, dens, full) * inkTintStrength(volume));
+}
+
 // Ink resting on wet acrylic dissolves into it: a fraction of the
-// suspended pigment becomes a tint of the paint colour (Beer-Lambert).
+// suspended pigment becomes a tint of the paint colour. A light ink's
+// scattering body goes in with it, and with the dye that lies there with
+// the body (left behind, the body would lose its colour and turn white).
 struct InkIntoPaint {
     float3 paint;
     float3 p;
+    float4 stain;
 };
 
-SPL_INLINE InkIntoPaint inkIntoPaint(float3 paint, float volume, float3 p, float dt)
+// A share t of the ink there goes into the paint.
+SPL_INLINE InkIntoPaint inkShareIntoPaint(float3 paint, float volume, float3 p, float4 stain, float t)
 {
     InkIntoPaint o;
     o.paint = paint;
     o.p = p;
-    if (volume <= 0.0f) return o;
-    float t = saturate(INK_INTO_PAINT * dt) * saturate(volume * 6.0f);
-    float3 moved = p * t;
-    o.paint = paint * exp(-moved / max(volume, 0.05f) * 0.6f);
-    o.p = p - moved;
+    o.stain = stain;
+    if (volume <= 0.0f || t <= 0.0f) return o;
+    o.paint = inkTint(paint, volume, p * t, inkFull(p + stain.xyz, max(stain.w, 0.0f)));
+    if (stain.w > 0.0f) {
+        o.paint = inkBodyOver(o.paint, p + stain.xyz, stain.w,
+                              inkBodyCover(stain.w * t * inkTintStrength(volume)));
+        o.stain = stain * (1.0f - t);
+    }
+    o.p = p * (1.0f - t);
     return o;
+}
+
+SPL_INLINE InkIntoPaint inkIntoPaint(float3 paint, float volume, float3 p, float4 stain, float dt)
+{
+    return inkShareIntoPaint(paint, volume, p, stain,
+                             saturate(INK_INTO_PAINT * dt) * saturate(volume * 6.0f));
 }
 
 // Coarse cell: the fine pass's reduction plus the static paper mean.
@@ -2260,19 +2368,32 @@ struct OilSide {
 struct OilBakeOut {
     float4 base;
     float3 oil;
+    float body;   // light ink's body that stays with the film
 };
 
-SPL_INLINE OilBakeOut oilBake(float4 base, float3 oilC, float4 inkStain, float g, float3 lead)
+// `film`: the dye still suspended in wet ink there. It stays where it is,
+// and a light ink's body with it, in proportion: dye left without its body
+// would be a deep ink's, and darken the paint it goes into.
+SPL_INLINE OilBakeOut oilBake(float4 base, float3 oilC, float4 inkStain, float3 film, float g, float3 lead)
 {
-    float3 inkDens = inkStain.xyz;
-    float3 t = exp(-max(inkDens, float3(0.0f)));
+    float3 inkDens = max(inkStain.xyz, float3(0.0f));
+    float3 wet = max(film, float3(0.0f));
+    float3 all = inkDens + wet;
+    float3 t = exp(-inkDens);
     OilBakeOut o;
+    float sum = all.x + all.y + all.z;
+    float body = max(inkStain.w, 0.0f);
+    o.body = sum > 1e-5f ? body * (wet.x + wet.y + wet.z) / sum : 0.0f;
+    float laid = body - o.body;
     float cg = graphiteCoverage(g);
     float3 lc = leadColor(lead);
-    float bc = inkBodyCover(inkStain.w);
-    float3 under = inkBodyOver(base.xyz * t, inkDens, inkStain.w, bc);
+    float bc = inkBodyCover(laid);
+    float4 full = inkFull(all, body);
+    float ratio = body > 0.0f ? laid / body : 0.0f;
+    float3 own = all * ratio;   // the dye that is the laid body's
+    float3 under = inkOver(base.xyz, inkDens, own, laid, 1.0f - base.w, full);
     o.base = f4(lerp(under, lc, cg), base.w * luminance(t) * (1.0f - bc) * (1.0f - cg));
-    o.oil = lerp(inkBodyOver(oilC * t, inkDens, inkStain.w, bc), lc, cg);
+    o.oil = lerp(inkOver(oilC, inkDens, own, laid, 1.0f, full), lc, cg);
     return o;
 }
 
@@ -2803,12 +2924,6 @@ SPL_INLINE float inkLiftShare(float k, float moisture, float water, CarnetToolPa
 }
 
 
-// Ink pigment worked into wet paint tints it (Beer-Lambert in the paint).
-SPL_INLINE float3 inkTint(float3 paint, float volume, float3 pigment)
-{
-    return paint * exp(-max(pigment, float3(0.0f)) / max(volume, 0.05f) * 0.6f);
-}
-
 // One dab of the sponge at one point: the canvas there and the bit of the
 // sponge over it, before and after. Both sides of the exchange
 // (k_spongeHeld, k_spongeCanvas) run this on the same old state and keep
@@ -2884,7 +2999,7 @@ SPL_INLINE SpongeOut spongeWork(SpongeTouch t, CarnetDab d, CarnetToolParams T, 
     if (c.oil.w > 0.0f || h.paint.w > 0.0f) {
         SpongePaint f = spongePaintFlux(t, d, R, paperH, c.oil.w, h.paint.w);
         if (f.up + f.down > 2e-4f) {
-            OilBakeOut bk = oilBake(c.base, c.oil.xyz, o.cell.stain, o.cell.surf.x, o.cell.lead.xyz);
+            OilBakeOut bk = oilBake(c.base, c.oil.xyz, o.cell.stain, o.cell.ink.xyz, o.cell.surf.x, o.cell.lead.xyz);
             OilSide canvas;
             canvas.c = bk.oil;
             canvas.v = c.oil.w;
@@ -2896,14 +3011,17 @@ SPL_INLINE SpongeOut spongeWork(SpongeTouch t, CarnetDab d, CarnetToolParams T, 
                 // Ink under a thick new layer is worked into it.
                 float share = saturate(f.down * 3.0f);
                 float3 wet = o.cell.ink.xyz;
+                float4 left = f4(0.0f, 0.0f, 0.0f, bk.body);
                 if (n.v > 0.0f && share > 0.0f && wet.x + wet.y + wet.z > 0.0f) {
-                    n.c = inkTint(n.c, n.v, wet * share);
+                    InkIntoPaint ip = inkShareIntoPaint(n.c, n.v, wet, left, share);
+                    n.c = ip.paint;
+                    left = ip.stain;
                     o.cell.ink = o.cell.ink * (1.0f - share);
                 }
                 o.cell.base = bk.base;
                 o.cell.oil = f4(n.c, n.v);
                 o.cell.surf.x = 0.0f;
-                o.cell.stain = float4(0.0f);
+                o.cell.stain = left;
                 o.cell.soluble = max(o.cell.soluble, 0.0f);
             } else {
                 OilSide n = spongePaintHeld(f, canvas, held);
@@ -3638,15 +3756,19 @@ SPL_INLINE float4 composite(CompositeIn c, CarnetSurfaceParams S, float3 L)
     // Pigments, bottom to top.
     float3 col = c.base.xyz + (c.paper - float3(1.0f)) * c.base.w;
     float cov = oilCoverage(c.oilV);
-    col = lerp(col, c.oilC, cov);
     float wetness = saturate(c.water * 3.0f);
     float3 susp = c.susp;
     float body = c.body;
     // Pigment still in suspension reads darker than when dry ("dry shift").
-    col *= exp(-(c.stain + susp * 1.25f));
-    // Light ink covers what it lies on (white ink on dark paper).
+    // Light ink covers what it lies on (white ink on dark paper). Ink over
+    // the base and over the wet paint, each as oilBake folds it in.
+    float3 dens = c.stain + susp * 1.25f;
+    float3 all = c.stain + susp;
     float bc = inkBodyCover(body);
-    col = inkBodyOver(col, c.stain + susp, body, bc);
+    float coat = 1.0f - c.base.w;
+    float4 full = cov > 0.0f || coat > 0.0f ? inkFull(all, max(body, 0.0f)) : float4(0.0f);
+    col = inkOver(col, dens, all, body, coat, full);
+    if (cov > 0.0f) col = lerp(col, inkOver(c.oilC, dens, all, body, 1.0f, full), cov);
     // Damp paper and wet ink look deeper.
     col *= 1.0f - 0.10f * c.moist * (1.0f - cov) - 0.06f * wetness;
     float cg = graphiteCoverage(c.graphite);
@@ -3747,7 +3869,7 @@ SPL_INLINE float4 foldedBase(float4 base, float4 stain, float graphite, float3 l
     float cg = graphiteCoverage(graphite);
     float3 lc = leadColor(lead);
     float bc = inkBodyCover(stain.w);
-    float3 under = inkBodyOver(base.xyz * t, stain.xyz, stain.w, bc);
+    float3 under = inkOver(base.xyz, stain.xyz, stain.xyz, stain.w, 1.0f - base.w, inkFull(stain.xyz, max(stain.w, 0.0f)));
     return f4(lerp(under, lc, cg), base.w * luminance(t) * (1.0f - bc) * (1.0f - cg));
 }
 
@@ -3783,9 +3905,7 @@ SPL_INLINE float4 pieceLookDry(Piece p)
 // longer lie over it as layers of their own.
 SPL_INLINE float3 pieceOilFolded(Piece p)
 {
-    float3 t = exp(-max(p.stain.xyz, float3(0.0f)));
-    float bc = inkBodyCover(p.stain.w);
-    float3 c = inkBodyOver(pieceOilColor(p) * t, p.stain.xyz, p.stain.w, bc);
+    float3 c = inkOver(pieceOilColor(p), p.stain.xyz, p.stain.xyz, p.stain.w, 1.0f, inkFull(p.stain.xyz, max(p.stain.w, 0.0f)));
     return lerp(c, leadColor(p.lead.xyz), graphiteCoverage(p.surf.x));
 }
 

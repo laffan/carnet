@@ -1113,7 +1113,9 @@ final class JiggleList: UIView {
 
 /// A strip of colours, the hue across it and the lightness down it (white
 /// at the top, black at the bottom), at the saturation set beside it.
-/// Touch or drag to pick; the ring marks the colour picked.
+/// Touch or drag to pick; the ring marks the colour picked. Held still, it
+/// grows down to five times its height, over whatever is under it, for as
+/// long as the touch lasts: the same colours with more room between them.
 final class HueLightnessStrip: UIControl {
     var hue: CGFloat = 0 {
         didSet { setNeedsLayout() }
@@ -1131,13 +1133,31 @@ final class HueLightnessStrip: UIControl {
     private let imageView = UIImageView()
     private let marker = UIView()
 
+    private static let tallScale: CGFloat = 5
+    private static let holdTime: TimeInterval = 0.35
+    /// How far a touch may stray and still be a hold.
+    private static let holdSlop: CGFloat = 8
+    /// How far it must go, once the strip has grown, to pick again.
+    private static let tallSlop: CGFloat = 5
+    private var holdTimer: Timer?
+    private var touchStart = CGPoint.zero
+    private var touchNow = CGPoint.zero
+    /// The strip grown, over everything in the window; nil at its usual
+    /// height. The colour stays as it was until the touch moves on
+    /// (`tallPicks`), since the same spot is another colour now.
+    private var tall: UIView?
+    private let tallImage = UIImageView()
+    private var tallPicks = false
+
     override init(frame: CGRect) {
         super.init(frame: frame)
-        imageView.isUserInteractionEnabled = false
-        imageView.contentMode = .scaleToFill
-        imageView.layer.cornerRadius = 7
-        imageView.layer.cornerCurve = .continuous
-        imageView.clipsToBounds = true
+        for v in [imageView, tallImage] {
+            v.isUserInteractionEnabled = false
+            v.contentMode = .scaleToFill
+            v.layer.cornerRadius = 7
+            v.layer.cornerCurve = .continuous
+            v.clipsToBounds = true
+        }
         imageView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(imageView)
         NSLayoutConstraint.activate([
@@ -1167,7 +1187,7 @@ final class HueLightnessStrip: UIControl {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        marker.center = CGPoint(x: hue * bounds.width, y: (1 - lightness) * bounds.height)
+        placeMarker()
         let c = Self.rgb(h: hue, s: saturation, l: lightness)
         marker.backgroundColor = UIColor(red: c.r, green: c.g, blue: c.b, alpha: 1)
     }
@@ -1186,27 +1206,109 @@ final class HueLightnessStrip: UIControl {
             }
         }
         imageView.image = SidebarIcons.cgImage(px, width: w, height: h, alpha: false).map { UIImage(cgImage: $0) }
+        tallImage.image = imageView.image
     }
 
-    private func pick(_ touch: UITouch) {
-        let p = touch.location(in: self)
+    /// The ring on the colour picked, on the strip as tall as it is now.
+    private func placeMarker() {
+        let size = tall?.bounds.size ?? bounds.size
+        marker.center = CGPoint(x: hue * size.width, y: (1 - lightness) * size.height)
+    }
+
+    private func pick(at p: CGPoint) {
+        let height = bounds.height * (tall == nil ? 1 : Self.tallScale)
         hue = min(max(p.x / max(bounds.width, 1), 0), 0.9999)
-        lightness = min(max(1 - p.y / max(bounds.height, 1), 0), 1)
+        lightness = min(max(1 - p.y / max(height, 1), 0), 1)
         sendActions(for: .valueChanged)
     }
 
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        pick(touch)
+        touchStart = touch.location(in: self)
+        touchNow = touchStart
+        pick(at: touchStart)
+        stopHold()
+        let hold = Timer(timeInterval: Self.holdTime, repeats: false) { [weak self] _ in self?.grow() }
+        RunLoop.main.add(hold, forMode: .common)
+        holdTimer = hold
         return true
     }
 
     override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        pick(touch)
+        touchNow = touch.location(in: self)
+        let strayed = hypot(touchNow.x - touchStart.x, touchNow.y - touchStart.y)
+        if tall == nil {
+            if strayed > Self.holdSlop { stopHold() }
+        } else if !tallPicks {
+            guard strayed > Self.tallSlop else { return true }
+            tallPicks = true
+        }
+        pick(at: touchNow)
         return true
     }
 
     override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        shrink()
         sendActions(for: .editingDidEnd)
+    }
+
+    override func cancelTracking(with event: UIEvent?) {
+        shrink()
+        super.cancelTracking(with: event)
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { shrink() }
+    }
+
+    private func stopHold() {
+        holdTimer?.invalidate()
+        holdTimer = nil
+    }
+
+    /// The touch was held: the strip grows down from where it is. It is a
+    /// view of its own in the window, so the bar keeps its height and
+    /// nothing lies over it.
+    private func grow() {
+        stopHold()
+        guard isTracking, tall == nil, let window, bounds.height > 0 else { return }
+        let grown = UIView(frame: convert(bounds, to: window))
+        grown.isUserInteractionEnabled = false
+        grown.layer.shadowColor = UIColor.black.cgColor
+        grown.layer.shadowOpacity = 0.4
+        grown.layer.shadowRadius = 8
+        grown.layer.shadowOffset = CGSize(width: 0, height: 3)
+        tallImage.frame = grown.bounds
+        tallImage.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        grown.addSubview(tallImage)
+        grown.addSubview(marker)
+        window.addSubview(grown)
+        tall = grown
+        tallPicks = false
+        touchStart = touchNow
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+            grown.frame.size.height = self.bounds.height * Self.tallScale
+            self.placeMarker()
+            self.marker.transform = CGAffineTransform(scaleX: 1.6, y: 1.6)
+        }, completion: nil)
+    }
+
+    /// The touch is over: back to the usual height.
+    private func shrink() {
+        stopHold()
+        guard let grown = tall else { return }
+        // At once, so another touch meanwhile reads the strip as it is.
+        // (The ring goes back with it: the two start at the same corner.)
+        tall = nil
+        UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+            grown.frame.size.height = self.bounds.height
+            self.placeMarker()
+            self.marker.transform = .identity
+        }, completion: { _ in
+            grown.removeFromSuperview()
+            self.addSubview(self.marker)
+        })
     }
 
     override func accessibilityIncrement() {

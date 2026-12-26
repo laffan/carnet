@@ -203,16 +203,12 @@ final class CanvasViewController: UIViewController {
     // many as fit across it, and at its right end the palette button; a
     // palette chosen there lies in a tray joined to the button, over the
     // history's right end (hold a history colour and drag it there to add
-    // it). Cut where the page lies over them. And the brushes used
-    // last, in a list from the clock beside the presets' +.
+    // it). They lie over the page wherever it reaches them. And the brushes
+    // used last, in a list from the clock beside the presets' +.
     private var recentColors: [[Float]] = []
     private let colorHolder = PassThroughView()
-    private let chipMask = CAShapeLayer()
     /// Over `colorHolder`, the same size: the palette button and its tray.
-    /// Cut by the page like the history while no palette is out; a
-    /// palette's tray lies whole over the page's edge.
     private let paletteHolder = PassThroughView()
-    private let paletteMask = CAShapeLayer()
     private let historyRow = LayoutReportingView()
     /// How many chips fit across the history's row.
     private var historyFits = 0
@@ -541,13 +537,11 @@ final class CanvasViewController: UIViewController {
         r.onViewChanged = { [weak self] in
             if Thread.isMainThread {
                 self?.guideOverlay.refresh()
-                self?.updateChipMask()
                 self?.updateViewControls()
                 self?.updateStampSide()
             } else {
                 DispatchQueue.main.async {
                     self?.guideOverlay.refresh()
-                    self?.updateChipMask()
                     self?.updateViewControls()
                     self?.updateStampSide()
                 }
@@ -846,8 +840,8 @@ final class CanvasViewController: UIViewController {
     /// Fits the canvas below the top bar's buttons and right of the
     /// sidebar's icons, as far from them as they are from the screen's
     /// top and left edges, and a margin from the bottom and right edges,
-    /// so all four of its edges show. The top edge also meets the bottom
-    /// of the colour history's row, which cuts it off: it tucks under it.
+    /// so all four of its edges show. The top edge also clears the colour
+    /// history's row.
     private func updateCanvasInsets() {
         guard let r = renderer, let cv = canvasView, let row = topRowView, toolColumn.window != nil else { return }
         let m = Self.canvasMargin
@@ -855,47 +849,11 @@ final class CanvasViewController: UIViewController {
         let chips = colorHolder.convert(colorHolder.bounds, to: cv)
         // The page starts at the sidebar column's right edge (the tools'
         // tips stop just short of it). A fixed figure: where the sidebar
-        // has slid to changes nothing here. Its top edge leaves the
-        // chips' tops showing, the rest tucked under it.
-        let shows = Self.colorBadgeRoom + Self.colorChip - Self.colorTuck
-        let top = max(buttons.maxY + buttons.minY, chips.minY + shows)
+        // has slid to changes nothing here.
+        let top = max(buttons.maxY + buttons.minY, chips.maxY + Self.colorClearance)
         let left: CGFloat = Self.sidebarWidth
         r.setDisplayInsets(top: max(top, m), left: max(left, m), bottom: m, right: m, scale: cv.contentScaleFactor)
         r.cornerRadius = currentNotebook != nil ? Float(Self.pageCornerRadius * cv.contentScaleFactor) : 0
-        updateChipMask()
-    }
-
-    /// Cuts the colour history (and a palette's tray) where the page lies
-    /// over it: it shows in full off the page and tucks under its edge,
-    /// wherever it lies (letterboxed lower, or turned).
-    private func updateChipMask() {
-        maskOffPage(colorHolder, chipMask)
-        if paletteTray.isHidden {
-            maskOffPage(paletteHolder, paletteMask)
-        } else {
-            paletteHolder.layer.mask = nil
-        }
-    }
-
-    private func maskOffPage(_ holder: UIView, _ mask: CAShapeLayer) {
-        guard let r = renderer, let cv = canvasView else { return }
-        let chipMask = mask
-        let bounds = holder.bounds
-        guard bounds.width > 0, let page = r.pageOutline(scale: cv.contentScaleFactor) else {
-            holder.layer.mask = nil
-            return
-        }
-        let path = UIBezierPath(rect: bounds)
-        let o = cv.convert(CGPoint.zero, to: holder)
-        page.apply(CGAffineTransform(translationX: o.x, y: o.y))
-        path.append(page)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        chipMask.frame = bounds
-        chipMask.fillRule = .evenOdd
-        chipMask.path = path.cgPath
-        CATransaction.commit()
-        if holder.layer.mask !== chipMask { holder.layer.mask = chipMask }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -1189,8 +1147,8 @@ final class CanvasViewController: UIViewController {
     }
 
     /// Under the colour: the colours used last, newest on the left, as
-    /// many as fit across the colour's width, tucked a little under the
-    /// page's top edge (the row is cut off where the page starts). At its
+    /// many as fit across the colour's width. The page starts under them,
+    /// and slides under them when it is zoomed or moved. At their
     /// right end the palette button, whose list (PalettePickerViewController)
     /// can lay a palette in a tray joined to the button, over the history's
     /// right end, with an × to put it away. Tap a colour in either to use
@@ -1219,11 +1177,8 @@ final class CanvasViewController: UIViewController {
         paletteTray.layer.cornerRadius = Self.colorChip / 2 + Self.trayMargin
         paletteTray.layer.cornerCurve = .continuous
         paletteTray.isHidden = true
-        // It lies over the page's edge (see paletteHolder).
-        paletteTray.layer.shadowColor = UIColor.black.cgColor
-        paletteTray.layer.shadowOpacity = 0.3
-        paletteTray.layer.shadowRadius = 3
-        paletteTray.layer.shadowOffset = CGSize(width: 0, height: 1)
+        Self.liftOffPage(paletteTray)
+        Self.liftOffPage(paletteButton)
         // Rimmed while a dragged colour is over it.
         paletteTray.layer.borderColor = UIColor.tintColor.cgColor
         var closeConfig = UIButton.Configuration.plain()
@@ -1267,9 +1222,7 @@ final class CanvasViewController: UIViewController {
             paletteHolder.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
             paletteHolder.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
             paletteHolder.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
-            // In from the holder's edge by the tray's margin: the page's
-            // mask cuts whatever lies outside the holder while no palette
-            // is out.
+            // In from the holder's edge by the tray's margin.
             paletteButton.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -Self.trayMargin),
             paletteButton.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
             paletteButton.widthAnchor.constraint(equalToConstant: Self.colorChip),
@@ -1279,7 +1232,7 @@ final class CanvasViewController: UIViewController {
             historyRow.bottomAnchor.constraint(equalTo: paletteButton.bottomAnchor),
             historyRow.heightAnchor.constraint(equalToConstant: Self.colorChip),
             // The same margin all round the chips and the button (the
-            // tray reaches past the holder, over the page's edge).
+            // tray reaches a little past the holder).
             paletteTray.trailingAnchor.constraint(equalTo: paletteButton.trailingAnchor, constant: Self.trayMargin),
             paletteTray.topAnchor.constraint(equalTo: paletteButton.topAnchor, constant: -Self.trayMargin),
             paletteTray.bottomAnchor.constraint(equalTo: paletteButton.bottomAnchor, constant: Self.trayMargin),
@@ -1293,15 +1246,24 @@ final class CanvasViewController: UIViewController {
         rebuildColorHistory()
     }
 
-    /// A colour's chip under the colour, the room between chips, how much
-    /// of a chip the page's edge hides, and the room above the chips (the
-    /// palette's tray rises into it).
+    /// A colour's chip under the colour, the room between chips, the room
+    /// between the chips and the page fitted under them (the palette's
+    /// tray reaches into it), and the room above the chips (the tray rises
+    /// into it).
     private static let colorChip: CGFloat = 24
     private static let colorGap: CGFloat = 8
-    private static let colorTuck: CGFloat = 8
+    private static let colorClearance: CGFloat = 8
     private static let colorBadgeRoom: CGFloat = 6
     /// The palette tray's margin round its chips and the palette button.
     private static let trayMargin: CGFloat = 4
+
+    /// A soft shadow, so what lies over the page shows on any colour of it.
+    private static func liftOffPage(_ v: UIView) {
+        v.layer.shadowColor = UIColor.black.cgColor
+        v.layer.shadowOpacity = 0.3
+        v.layer.shadowRadius = 3
+        v.layer.shadowOffset = CGSize(width: 0, height: 1)
+    }
 
     /// The menu: Paste Image, Import Brush (the sheet where Procreate
     /// brushes are tried and given a picture), Export, Clear (which asks
@@ -2260,8 +2222,8 @@ final class CanvasViewController: UIViewController {
     /// Whether the Pencil down at `p`, away from the stamp, brings the stamp
     /// there: only on the page, and not as it closes a colour picker or
     /// reaches for a colour. (The colour history and a palette's tray lie
-    /// over the page's edge, and take touches only on their chips: one
-    /// between two chips brought the stamp up to them.)
+    /// over the page where it reaches them, and take touches only on their
+    /// chips: one between two chips brought the stamp up to them.)
     private func stampComes(to p: CGPoint) -> Bool {
         guard let r = renderer, let cv = canvasView, presentedViewController == nil else { return false }
         let colors = colorHolder.convert(colorHolder.bounds, to: cv).insetBy(dx: -16, dy: -12)
@@ -2679,6 +2641,8 @@ final class CanvasViewController: UIViewController {
             b.accessibilityLabel = i == 0 ? "Last colour used" : "Recent colour \(i + 1)"
             b.frame = CGRect(x: CGFloat(i) * (Self.colorChip + Self.colorGap), y: 0,
                              width: Self.colorChip, height: Self.colorChip)
+            Self.liftOffPage(b)
+            b.layer.shadowPath = UIBezierPath(ovalIn: b.bounds).cgPath
             // Hold and drag it onto the palette to add it there.
             let hold = UILongPressGestureRecognizer(target: self, action: #selector(historyChipHeld(_:)))
             hold.minimumPressDuration = 0.3
@@ -2705,7 +2669,6 @@ final class CanvasViewController: UIViewController {
             paletteButton.accessibilityValue = nil
         }
         paletteTray.isHidden = activePalette == nil
-        updateChipMask()
     }
 
     /// A history colour held and dragged: lifted from the row, it follows

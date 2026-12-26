@@ -30,10 +30,11 @@ struct SavedActiveSet: Codable, Equatable {
     }
 }
 
-/// The list of them: the set in the tray at the top, with Save, and under
-/// it the other saved sets, each with Use, which puts it in the tray. The
-/// sets have no names: each is its brushes, standing in a row with their
-/// tips up. Swipe a saved one to delete it.
+/// The list of them: the set in the tray at the top, with Clear, which
+/// empties the tray, and Save; and under it the other saved sets, each with
+/// Use, which puts it in the tray. The sets have no names: each is its
+/// brushes, standing in a row with their tips up. Swipe a saved one to
+/// delete it.
 final class ActiveSetsViewController: UITableViewController {
     /// A set as the list shows it.
     struct Row {
@@ -63,7 +64,7 @@ final class ActiveSetsViewController: UITableViewController {
     var onDelete: ((UUID) -> Void)?
 
     private var shown: Shown
-    private static let width: CGFloat = 380
+    private static let width: CGFloat = 450
     private static let rowHeight: CGFloat = 84
 
     init(look: @escaping () -> Shown) {
@@ -102,7 +103,8 @@ final class ActiveSetsViewController: UITableViewController {
 
     // MARK: What its buttons do
 
-    /// The list closes, and the tray shows what became of it.
+    /// The list closes, and the tray shows what became of it. New and
+    /// Clear both empty it (a saved set stays among the saved ones).
     private func newTapped() {
         beforeLeavingTray { [weak self] in
             self?.onNew?()
@@ -145,7 +147,8 @@ final class ActiveSetsViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         if indexPath.section == 0 {
-            return ActiveSetCell(shown.tray, button: shown.isSaved ? "Saved" : "Save", isEnabled: !shown.isSaved) { [weak self] in
+            return ActiveSetCell(shown.tray, button: shown.isSaved ? "Saved" : "Save", isEnabled: !shown.isSaved,
+                                 onClear: { [weak self] in self?.newTapped() }) { [weak self] in
                 self?.onSave?()
                 self?.refresh()
             }
@@ -171,9 +174,11 @@ final class ActiveSetsViewController: UITableViewController {
     }
 }
 
-/// A row of that list: a set's brushes, and its button.
+/// A row of that list: a set's brushes, and its button (with Clear to the
+/// left of it, for the set in the tray).
 private final class ActiveSetCell: UITableViewCell {
-    init(_ row: ActiveSetsViewController.Row, button title: String, isEnabled: Bool, onTap: @escaping () -> Void) {
+    init(_ row: ActiveSetsViewController.Row, button title: String, isEnabled: Bool,
+         onClear: (() -> Void)? = nil, onTap: @escaping () -> Void) {
         super.init(style: .default, reuseIdentifier: nil)
         // Solid, blue or (nothing to do) grey: a disabled button's own look
         // is see-through.
@@ -190,6 +195,24 @@ private final class ActiveSetCell: UITableViewCell {
         button.isHidden = row.isEmpty
         button.accessibilityValue = row.label
         button.addAction(UIAction { _ in onTap() }, for: .touchUpInside)
+        let buttons = UIStackView(arrangedSubviews: [button])
+        buttons.axis = .horizontal
+        buttons.spacing = 8
+        if let onClear {
+            var config = UIButton.Configuration.filled()
+            config.baseBackgroundColor = .systemGray5
+            config.baseForegroundColor = .systemRed
+            config.title = "Clear"
+            config.buttonSize = .small
+            config.cornerStyle = .capsule
+            let clear = UIButton(type: .system)
+            clear.configuration = config
+            clear.isHidden = row.isEmpty
+            clear.accessibilityHint = "Takes everything out of the tray."
+            clear.addAction(UIAction { _ in onClear() }, for: .touchUpInside)
+            clear.widthAnchor.constraint(equalToConstant: 68).isActive = true
+            buttons.insertArrangedSubview(clear, at: 0)
+        }
 
         let middle: UIView
         if row.isEmpty {
@@ -204,7 +227,7 @@ private final class ActiveSetCell: UITableViewCell {
         // The brushes from the top of the row to its foot: their handles
         // run off it.
         contentView.clipsToBounds = true
-        for v in [middle, button] {
+        for v in [middle, buttons] {
             v.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(v)
         }
@@ -212,10 +235,10 @@ private final class ActiveSetCell: UITableViewCell {
             middle.topAnchor.constraint(equalTo: contentView.topAnchor),
             middle.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             middle.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
-            middle.trailingAnchor.constraint(equalTo: button.leadingAnchor, constant: -10),
-            button.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
-            button.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            // The same for each, so the brushes have the same room.
+            middle.trailingAnchor.constraint(equalTo: buttons.leadingAnchor, constant: -10),
+            buttons.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
+            buttons.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            // The same for each, so they line up down the list.
             button.widthAnchor.constraint(equalToConstant: 68),
         ])
     }

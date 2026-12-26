@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <future>
 
 namespace {
 
@@ -942,6 +943,122 @@ void spongeSmearsOil()
     check(printed > 1, "the sponge prints the paint it holds");
 }
 
+// Ink over, in and under paint. Pigment of the paint's own colour changes
+// nothing, whether the paint is wet or dried, whichever is laid first and
+// where the brush drags the paint out thin; black still darkens every
+// colour, and a deep ink tints white paint about as much as white paper.
+struct InkOnPaint { double bare[3], crossed[3], darkest; };
+
+// paint.w 0: no paint, the ink alone on the paper.
+InkOnPaint inkOnPaint(float4 paint, float4 ink, bool dried, bool inkFirst)
+{
+    Engine e;
+    e.init(110, 120, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+    double now = 0;
+    auto run = [&](int frames) {
+        for (int i = 0; i < frames; ++i) e.inkSimStep(1.0f / 60);
+        now += frames / 60.0;
+    };
+    auto layPaint = [&] {
+        if (paint.w <= 0) return;
+        e.U.tool.kind = CARNET_TOOL_OIL;
+        e.U.tool.radius = 26;
+        e.U.tool.load = 1;
+        e.U.tool.bristles = 30;
+        e.U.tool.color = paint;
+        for (float x = 26; x <= 84; x += 2) {
+            auto d = contact(x, 45, .85f);
+            d.ds = 2;
+            d.dt = 1.0f / 120;
+            if (x == 26) e.oilBrushLoad(d, 1);
+            e.oilDab(d, now);
+        }
+    };
+    auto layInk = [&] {
+        e.U.tool.kind = CARNET_TOOL_INK;
+        e.U.tool.radius = 11;
+        e.U.tool.load = .75f;
+        e.U.tool.water = .6f;
+        e.U.tool.color = ink;
+        for (float y = 8; y <= 108; y += 2) {
+            auto d = contact(40, y, .7f);
+            d.dir = {0, 1};
+            d.azimuth = {1, 0};
+            d.ds = 2;
+            d.dt = 1.0f / 120;
+            if (y == 8) e.oilBrushLoad(d, .75f, CARNET_EXCHANGE_INK);
+            e.inkDeposit({d}, now);
+            if (!inkFirst && y > 20) e.brushDab(d, CARNET_EXCHANGE_INK, now);
+            if (int(y) % 4 == 0) run(1);
+        }
+    };
+    if (inkFirst) { layInk(); layPaint(); }
+    else { layPaint(); if (dried) e.dryAll(); layInk(); }
+    for (int i = 0; i < 16 && e.inkActive(); ++i) run(30);
+    std::vector<uint8_t> image;
+    e.composite(image);
+    InkOnPaint r{};
+    auto mean = [&](int x0, int y0, double (&c)[3]) {
+        for (int y = y0 - 4; y <= y0 + 4; ++y) for (int x = x0 - 3; x <= x0 + 3; ++x)
+            for (int i = 0; i < 3; ++i) c[i] += image[size_t(y * e.W + x) * 3 + size_t(i)] / 63.0;
+    };
+    mean(72, 45, r.bare);
+    mean(40, 45, r.crossed);
+    // Along the middle of the ink's path, on the paint and past it.
+    r.darkest = 255;
+    for (int y = 35; y < 105; y += 5) {
+        double c[3]{};
+        mean(40, y, c);
+        r.darkest = std::min(r.darkest, .213 * c[0] + .715 * c[1] + .072 * c[2]);
+    }
+    return r;
+}
+
+void inkOnOwnColour()
+{
+    auto srgb = [](float r, float g, float b) {
+        return carnet::f4(carnet::srgbToLinear(carnet::f3(r / 255, g / 255, b / 255)), 1.0f);
+    };
+    struct { const char* name; float4 c; } colours[] = {
+        {"red", srgb(150, 40, 28)}, {"blue", srgb(40, 80, 170)}, {"grey", srgb(128, 128, 128)},
+        {"pink", srgb(240, 170, 180)}, {"green", srgb(110, 150, 70)}, {"brown", srgb(92, 52, 22)}};
+    const char* ways[] = {"over wet paint", "over dried paint", "under wet paint"};
+    const float4 black = srgb(13, 14, 17), deepBlue = srgb(30, 60, 180), white = srgb(250, 250, 248);
+    auto luma = [](const double (&c)[3]) { return .213 * c[0] + .715 * c[1] + .072 * c[2]; };
+    // Each on a canvas of its own, so they can run side by side.
+    std::vector<std::future<InkOnPaint>> own, dark;
+    auto start = [](float4 paint, float4 ink, int way) {
+        return std::async(std::launch::async, inkOnPaint, paint, ink, way == 1, way == 2);
+    };
+    for (auto& k : colours) {
+        for (int way = 0; way < 3; ++way) own.push_back(start(k.c, k.c, way));
+        for (int way = 0; way < 2; ++way) dark.push_back(start(k.c, black, way));
+    }
+    auto blueOnWhite = start(white, deepBlue, 0), blueOnPaper = start(float4(0.0f), deepBlue, 0);
+    for (size_t i = 0; i < own.size(); ++i) {
+        InkOnPaint r = own[i].get();
+        double off = 0;
+        for (int c = 0; c < 3; ++c) off = std::max(off, r.bare[c] - r.crossed[c]);
+        std::printf("%s ink %s of its colour: %.0f %.0f %.0f where they cross, %.0f %.0f %.0f beside; darkest %.0f\n",
+                    colours[i / 3].name, ways[i % 3], r.crossed[0], r.crossed[1], r.crossed[2],
+                    r.bare[0], r.bare[1], r.bare[2], r.darkest);
+        check(off < 6, "ink on paint of its own colour does not darken it");
+        check(r.darkest > luma(r.bare) - 6, "nor where the paint is dragged out thin");
+    }
+    for (size_t i = 0; i < dark.size(); ++i) {
+        InkOnPaint r = dark[i].get();
+        std::printf("black ink %s %s paint: luma %.0f, %.0f beside\n", i % 2 ? "over dried" : "over wet",
+                    colours[i / 2].name, luma(r.crossed), luma(r.bare));
+        check(luma(r.crossed) < luma(r.bare) * .9, "black ink darkens paint of any colour");
+    }
+    InkOnPaint onPaint = blueOnWhite.get(), onPaper = blueOnPaper.get();
+    std::printf("blue ink over wet white paint: %.0f %.0f %.0f, on the paper: %.0f %.0f %.0f\n",
+                onPaint.crossed[0], onPaint.crossed[1], onPaint.crossed[2],
+                onPaper.crossed[0], onPaper.crossed[1], onPaper.crossed[2]);
+    double tint = luma(onPaint.bare) - luma(onPaint.crossed), wash = luma(onPaper.bare) - luma(onPaper.crossed);
+    check(tint > wash * .6 && tint < wash * 1.6, "a deep ink tints white paint about as much as white paper");
+}
+
 // Dry time: slower drying keeps a stroke wet for longer.
 void dryTime()
 {
@@ -1346,6 +1463,7 @@ int main()
     spongeLeavesDryMarks();
     spongeOnGrades();
     spongeSmearsOil();
+    inkOnOwnColour();
     dryTime();
     mottling();
     resolutionMatch();
