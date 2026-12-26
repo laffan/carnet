@@ -1072,10 +1072,11 @@ struct InkThroughPaint {
     double carried;       // paint a radius past the edge, against the bar's own
     double ripple;        // how much the carried paint varies from row to row at the dabs' pitch, of its mean
     double settled;       // paint after drying, of the paint when the stroke ended
+    double line;          // strongest thin line the light draws across the ink's path about the bar's old edge, dried
     double colour[3], paint[3];   // sRGB where they cross, and of the paint alone
 };
 
-InkThroughPaint inkThroughPaint(float4 ink, float load)
+InkThroughPaint inkThroughPaint(float4 ink, float load, float density)
 {
     const float r = 20;
     Engine e;
@@ -1084,6 +1085,7 @@ InkThroughPaint inkThroughPaint(float4 ink, float load)
     e.U.tool.radius = 24;
     e.U.tool.load = 1;
     e.U.tool.bristles = 30;
+    e.U.tool.paintDensity = density;
     e.U.tool.color = carnet::f4(carnet::srgbToLinear(carnet::f3(168, 36, 22) / 255.0f), 1.0f);
     for (float x = 20; x <= 100; x += 2) {
         auto d = contact(x, 50, .85f);
@@ -1154,6 +1156,12 @@ InkThroughPaint inkThroughPaint(float4 ink, float load)
         o.colour[c] += image[size_t(y * e.W + 56 + x) * 3 + size_t(c)] / 64.0;
         o.paint[c] += image[size_t(y * e.W + 94 + x) * 3 + size_t(c)] / 64.0;
     }
+    auto lit = [&](int y) {
+        double v = 0;
+        for (int x = 56; x < 64; ++x) for (int c = 0; c < 3; ++c) v += image[size_t(y * e.W + x) * 3 + size_t(c)] / 24.0;
+        return v;
+    };
+    for (int y = 60; y < 84; ++y) o.line = std::max(o.line, std::abs(lit(y) - (lit(y - 3) + lit(y + 3)) / 2));
     return o;
 }
 
@@ -1166,7 +1174,7 @@ void inkBrushInPaint()
         {"water", srgb(255, 255, 255), 0}, {"red", srgb(168, 36, 22), .75f},
         {"green", srgb(0, 150, 40), .75f}, {"yellow", srgb(255, 255, 0), .75f}};
     std::future<InkThroughPaint> runs[4];
-    for (int i = 0; i < 4; ++i) runs[i] = std::async(std::launch::async, inkThroughPaint, inks[i].c, inks[i].load);
+    for (int i = 0; i < 4; ++i) runs[i] = std::async(std::launch::async, inkThroughPaint, inks[i].c, inks[i].load, .5f);
     InkThroughPaint r[4];
     for (int i = 0; i < 4; ++i) {
         r[i] = runs[i].get();
@@ -1178,6 +1186,14 @@ void inkBrushInPaint()
         check(r[i].carried > .05, "and carries paint on with it");
         check(r[i].ripple < .02, "the smear shows no mark of each dab");
     }
+    // Soft and stiff paint keep their relief as the brush carries them: left
+    // at the default instead, it steps at the bar's old edge, and the light
+    // draws a line there however level the paint lies.
+    std::future<InkThroughPaint> soft = std::async(std::launch::async, inkThroughPaint, inks[1].c, .75f, .15f),
+                                 stiff = std::async(std::launch::async, inkThroughPaint, inks[1].c, .75f, .9f);
+    const double lines[3] = {soft.get().line, r[1].line, stiff.get().line};
+    std::printf("line left at the old edge of soft, default and stiff paint: %.1f, %.1f, %.1f levels\n", lines[0], lines[1], lines[2]);
+    for (double l : lines) check(l < 4, "no line is left where the edge of the paint was, whatever its density");
     check(std::abs(r[0].settled - 1) < .01, "paint settling under water is neither made nor lost");
     const double* red = r[1].colour;
     const double* green = r[2].colour;
@@ -1188,6 +1204,49 @@ void inkBrushInPaint()
           "red ink worked into the same red leaves it that red");
     check(green[0] > 55 && green[1] > 55 && green[1] < 130, "green ink in red paint makes a brown green, not black");
     check(yellow[0] > 185 && yellow[1] > 75 && yellow[1] < 175 && yellow[2] < 90, "yellow ink in red paint makes orange");
+}
+
+// Soft paint beside stiff, equally deep, under water for five seconds: the
+// step in their relief, which the light would draw as a line, spreads out,
+// and the relief of the whole is kept.
+void paintReliefSettles()
+{
+    CarnetSurfaceParams S = CarnetDefaultSurface(CARNET_SURFACE_FLAT);
+    S.resScale = 1;
+    const int n = 48;
+    std::vector<carnet::PaintCell> row(n);
+    for (int i = 0; i < n; ++i) {
+        row[size_t(i)].oil = carnet::f4(carnet::f3(.4f, .02f, .01f), .8f);
+        row[size_t(i)].fluid = 1;
+        row[size_t(i)].dt = 1.0f / 60;
+        row[size_t(i)].dryH = 0;
+        row[size_t(i)].relief = carnet::oilReliefOf(i < n / 2 ? .15f : .9f) - 1;
+    }
+    auto step = [&] {
+        double most = 0;
+        for (int i = 1; i < n; ++i) most = std::max(most, double(std::abs(row[size_t(i)].relief - row[size_t(i - 1)].relief)));
+        return most;
+    };
+    auto held = [&] {
+        double all = 0;
+        for (const auto& c : row) all += c.relief * c.oil.w;
+        return all;
+    };
+    const double sharp = step(), before = held();
+    for (int k = 0; k < 300; ++k) {
+        std::vector<carnet::PaintCell> old = row;
+        for (int i = 0; i < n; ++i) {
+            carnet::PaintCell wall = old[size_t(i)];
+            wall.dt = 0;
+            auto o = carnet::paintSettle(old[size_t(i)], i > 0 ? old[size_t(i - 1)] : wall, i + 1 < n ? old[size_t(i + 1)] : wall, wall, wall, S);
+            row[size_t(i)].oil = o.oil;
+            row[size_t(i)].relief = o.relief;
+        }
+    }
+    std::printf("soft paint beside stiff under water: relief steps %.2f a px, then %.2f; %.1f%% of it kept\n",
+                sharp, step(), 100 * held() / before);
+    check(step() < sharp * .15, "soft and stiff paint work into each other under water");
+    check(std::abs(held() - before) < .01 * n, "and their relief is kept");
 }
 
 // Dry time: slower drying keeps a stroke wet for longer.
@@ -1596,6 +1655,7 @@ int main()
     spongeSmearsOil();
     inkOnOwnColour();
     inkBrushInPaint();
+    paintReliefSettles();
     dryTime();
     mottling();
     resolutionMatch();

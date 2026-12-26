@@ -47,6 +47,7 @@ struct StrokeSpec {
     var radius: Float
     var load: Float = 1
     var water: Float = 0
+    /// An oil brush's density, a sponge's softness.
     var presence: Float = 0.5
     /// Brush form; nil = the fixed per-tool seed (the app draws a new one per stroke).
     var seed: Float? = nil
@@ -529,18 +530,24 @@ func sameColourScenario() -> [Action] {
 /// it: ink of the same red, green and yellow. The brush should smear the
 /// dot, the colours mix, and the smear show no dab marks.
 ///
-/// The dots of ink-through-oil named by `only` (0...2), or all of them.
-func inkThroughOilScenario(only: Int?) -> [Action] {
+/// The dots of ink-through-oil named by `only` (0...2), or all of them, in
+/// oil of that density. With `under`, the lower half of each dot is oil of
+/// that density instead.
+func inkThroughOilScenario(only: Int?, density: Float = 0.5, under: Float? = nil) -> [Action] {
     var a: [Action] = []
     let red = color(168, 36, 22)
     for (i, ink) in [red, color(0, 150, 40), color(255, 255, 0)].enumerated() {
         if let only, only != i { continue }
         let x = 120 + Float(only == nil ? i : 0) * 240
-        a.append(.stroke(StrokeSpec(tool: .oil, radius: 34, color: red, duration: 2.5,
+        a.append(.stroke(StrokeSpec(tool: .oil, radius: 34, presence: density, color: red, duration: 2.5,
                                     path: { t in
                                         let r = 41 * t, th = t * 5 * 2 * Float.pi
                                         return SIMD2(x + r * cos(th), 235 + r * sin(th))
                                     }, pressure: { _ in 0.8 })))
+        if let under {
+            a.append(.stroke(StrokeSpec(tool: .oil, radius: 34, presence: under, color: red, duration: 0.6,
+                                        path: line(SIMD2(x - 45, 270), SIMD2(x + 45, 270)), pressure: { _ in 0.8 })))
+        }
         a.append(.stroke(StrokeSpec(tool: .ink, radius: 34, load: 0.75, water: 0.6, presence: 0.61, color: ink,
                                     duration: 0.9, path: line(SIMD2(x - 7, 64), SIMD2(x + 9, 525)),
                                     pressure: { t in t < 0.75 ? 0.85 : 0.85 - 2 * (t - 0.75) })))
@@ -771,7 +778,9 @@ case "flow": sim.run(flowScenario())
 case "interact": sim.run(interactScenario())
 case "blend": sim.run(blendScenario())
 case "same-colour": sim.run(sameColourScenario())
-case "ink-through-oil": sim.run(inkThroughOilScenario(only: args.count > 3 ? Int(args[3]) : nil))
+case "ink-through-oil": sim.run(inkThroughOilScenario(only: args.count > 3 ? Int(args[3]) : nil,
+                                                    density: args.count > 4 ? Float(args[4]) ?? 0.5 : 0.5,
+                                                    under: args.count > 5 ? Float(args[5]) : nil))
 case "papers": sim.run(paperSwitchScenario())
 case "stamps": sim.run(stampScenario())
 case "markers": sim.run(markerScenario())

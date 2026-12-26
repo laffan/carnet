@@ -411,6 +411,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var oil: MTLTexture!
     private var ink: MTLTexture!         // TEX_INK, authoritative
     private var inkNext: MTLTexture!     // TEX_INK_NEXT, fine pass output
+    private var reliefNext: MTLTexture!  // TEX_RELIEF_NEXT, relief of settling paint
     private var stain: MTLTexture!
     /// k_tip: the imported brush's stroke, built up at each pixel
     /// (TEX_TIP_AMOUNT), made with the first such stroke; and the stroke's
@@ -435,6 +436,8 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var brushB: MTLTexture!
     private var brushInkA: MTLTexture!
     private var brushInkB: MTLTexture!
+    private var brushReliefA: MTLTexture!   // relief of the paint an ink brush carries
+    private var brushReliefB: MTLTexture!
     // What the sponge holds, from stroke to stroke: paint (as brushA), ink
     // and water (as brushInkA) and graphite (rgb density, a amount).
     private var spongeA: MTLTexture!
@@ -778,7 +781,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         canvasWidth = w
         canvasHeight = h
         // Release the previous canvas first (frames in flight keep their own references).
-        paper = nil; base = nil; surf = nil; oil = nil; ink = nil; inkNext = nil
+        paper = nil; base = nil; surf = nil; oil = nil; ink = nil; inkNext = nil; reliefNext = nil
         stain = nil; lead = nil; soluble = nil; display = nil; exportImage = nil; exportList = nil
         tipAmount = nil
         tipAmount2 = nil
@@ -792,6 +795,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         // Half floats for ink: every write uses unbiased (dithered) rounding.
         ink = makeTexture(.rgba16Float, w, h)
         inkNext = makeTexture(.rgba16Float, w, h)
+        reliefNext = makeTexture(.r16Float, w, h)
         stain = makeTexture(.rgba16Float, w, h)
         lead = makeTexture(.rgba16Float, w, h)
         soluble = makeTexture(.r16Float, w, h)
@@ -801,6 +805,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         brushB = makeTexture(.rgba32Float, br, br)
         brushInkA = makeTexture(.rgba16Float, br, br)
         brushInkB = makeTexture(.rgba16Float, br, br)
+        brushReliefA = makeTexture(.r16Float, br, br)
+        brushReliefB = makeTexture(.r16Float, br, br)
         spongeA = makeTexture(.rgba32Float, br, br)
         spongeB = makeTexture(.rgba32Float, br, br)
         spongeInkA = makeTexture(.rgba16Float, br, br)
@@ -2527,9 +2533,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// Bytes of GPU memory a canvas of this size needs (textures only;
     /// undo grows with the area each saved edit touches).
     static func canvasBytes(width: Int, height: Int) -> Int {
-        // 8 RGBA16F layers + R16F soluble pencil + RGBA8 display + coarse
-        // fields (4 x 8 bytes per 16 px).
-        width * height * (8 * 8 + 2 + 4 + 2)
+        // 8 RGBA16F layers + R16F soluble pencil + R16F settling relief +
+        // RGBA8 display + coarse fields (4 x 8 bytes per 16 px).
+        width * height * (8 * 8 + 2 + 2 + 4 + 2)
     }
 
     var canvasBytes: Int { canvasWidth > 0 ? Renderer.canvasBytes(width: canvasWidth, height: canvasHeight) : 0 }
@@ -3605,6 +3611,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             setUniforms(enc, u)
             enc.setTexture(brushA, index: Int(TEX_BRUSH_OUT))
             enc.setTexture(brushInkA, index: Int(TEX_BRUSH_INK_OUT))
+            enc.setTexture(brushReliefA, index: Int(TEX_BRUSH_RELIEF_OUT))
             dispatchRect(enc, "k_oilBrushLoad", width: Int(CARNET_BRUSH_RES), height: Int(CARNET_BRUSH_RES))
             oilStrokeCarriesInk = false
             inkStrokeMixes = false
@@ -3877,6 +3884,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             enc.setTexture(brushB, index: Int(TEX_BRUSH_OUT))
             enc.setTexture(brushInkA, index: Int(TEX_BRUSH_INK_IN))
             enc.setTexture(brushInkB, index: Int(TEX_BRUSH_INK_OUT))
+            enc.setTexture(brushReliefA, index: Int(TEX_BRUSH_RELIEF_IN))
+            enc.setTexture(brushReliefB, index: Int(TEX_BRUSH_RELIEF_OUT))
             dispatchRect(enc, "k_oilBrush", width: Int(CARNET_BRUSH_RES), height: Int(CARNET_BRUSH_RES))
             if !r.isEmpty {
                 dispatchRect(enc, "k_oilCanvas", width: r.width, height: r.height)
@@ -3889,6 +3898,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             }
             swap(&brushA, &brushB)
             swap(&brushInkA, &brushInkB)
+            swap(&brushReliefA, &brushReliefB)
         }
     }
 
@@ -4070,6 +4080,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             }
             if paintCount > 0 {
                 enc.setBuffer(paintListBuffers[fi], offset: 0, index: Int(BUF_TILES))
+                enc.setTexture(reliefNext, index: Int(TEX_RELIEF_NEXT))
                 dispatchTiles(enc, "k_paintSettle", count: paintCount)
                 dispatchTiles(enc, "k_paintCopy", count: paintCount)
             }

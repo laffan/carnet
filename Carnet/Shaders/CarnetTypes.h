@@ -91,11 +91,16 @@
                             // lodged ink a drying edge left that water can still lift
 #define TEX_BRUSH_LEAD_IN  17  // sponge only: rgb = density of the graphite it carries, a = graphite amount
 #define TEX_BRUSH_LEAD_OUT 18
+// k_oilBrush and k_oilCanvas (never with the sponge's graphite, whose slots
+// these are): r = relief - 1 of the paint an ink brush carries, as TEX_SURF.
+#define TEX_BRUSH_RELIEF_IN  17
+#define TEX_BRUSH_RELIEF_OUT 18
 #define TEX_SOLUBLE     19  // r = share of the pencil laid here that water can dissolve (water-soluble leads);
                             // below zero, minus the part of the stain a wet film has just left here, which a
                             // sponge can still lift while the paper is damp (carnet::spongeLift)
 #define TEX_SHIFT_SRC   20  // k_shiftLayer: a copy of one layer as it was before the move
 #define TEX_SHIFT_DST   21  // k_shiftLayer: that layer, moved
+#define TEX_RELIEF_NEXT 20  // k_paintSettle, k_paintCopy (in k_shiftLayer's slot): r = TEX_SURF's a, settled
 // A piece floating over the canvas (lifted with the scissors, or a pasted
 // image) before it is placed. Piece pixels, "zero is empty":
 #define TEX_PIECE_BASE  22  // rgb = paint on black (base rgb - base a), a = how much it hides the paper

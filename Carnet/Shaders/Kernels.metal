@@ -730,8 +730,10 @@ kernel void k_paintSettle(constant CarnetUniforms& U                [[buffer(BUF
                           device uchar* flags                       [[buffer(BUF_WET_FLAGS)]],
                           device const float* tileDt                [[buffer(BUF_TILE_DT)]],
                           texture2d<float, access::read> oil        [[texture(TEX_OIL)]],
+                          texture2d<float, access::read> surf       [[texture(TEX_SURF)]],
                           texture2d<float, access::sample> cwater   [[texture(TEX_CWATER)]],
                           texture2d<float, access::write> next      [[texture(TEX_INK_NEXT)]],
+                          texture2d<float, access::write> reliefNext [[texture(TEX_RELIEF_NEXT)]],
                           uint2 tg  [[threadgroup_position_in_grid]],
                           uint2 tid [[thread_position_in_threadgroup]])
 {
@@ -746,30 +748,42 @@ kernel void k_paintSettle(constant CarnetUniforms& U                [[buffer(BUF
         cell[i].oil = oil.read(c);
         cell[i].dt = in ? tileDt[tileIndexOf(carnet::toI2(c), U)] : 0.0f;
         cell[i].fluid = cell[i].oil.w > 0.0f ? carnet::paintFluid(waterAbout(cwater, q, U)) : 0.0f;
+        float4 sf = surf.read(c);
+        cell[i].dryH = sf.z;
+        cell[i].relief = sf.w;
         if (i == 0 && (cell[0].oil.w <= 0.0f || cell[0].fluid <= 0.0f)) break;
     }
     float4 o = cell[0].oil;
+    float relief = cell[0].relief;
     if (o.w > 0.0f && cell[0].fluid > 0.0f) {
-        o = carnet::paintSettle(cell[0], cell[1], cell[2], cell[3], cell[4], U.surface);
-        o = carnet::halfDither(o, ditherSeed(p, U) + 23U);
+        carnet::PaintSettled s = carnet::paintSettle(cell[0], cell[1], cell[2], cell[3], cell[4], U.surface);
+        o = carnet::halfDither(s.oil, ditherSeed(p, U) + 23U);
+        relief = s.relief;
         // Paint moves a little past the water's edge, where the fine pass
         // saw nothing to redraw (every pixel that writes, writes the same).
         uint i = tiles[tg.x].y;
         if ((uint(flags[i]) & uint(CARNET_TILE_CHANGED)) == 0u) flags[i] = uchar(uint(flags[i]) | uint(CARNET_TILE_CHANGED));
     }
     next.write(o, carnet::toU2(p));
+    reliefNext.write(float4(relief), carnet::toU2(p));
 }
 
 kernel void k_paintCopy(constant CarnetUniforms& U                [[buffer(BUF_UNIFORMS)]],
                         device const uint2* tiles                 [[buffer(BUF_TILES)]],
                         texture2d<float, access::read> next       [[texture(TEX_INK_NEXT)]],
                         texture2d<float, access::write> oil       [[texture(TEX_OIL)]],
+                        texture2d<float, access::read> reliefNext [[texture(TEX_RELIEF_NEXT)]],
+                        texture2d<float, access::read_write> surf [[texture(TEX_SURF)]],
                         uint2 tg  [[threadgroup_position_in_grid]],
                         uint2 tid [[thread_position_in_threadgroup]])
 {
     int2 p = tilePixel(tiles[tg.x].x, tid);
     if (!insideCanvas(p, U)) return;
-    oil.write(next.read(carnet::toU2(p)), carnet::toU2(p));
+    uint2 c = carnet::toU2(p);
+    oil.write(next.read(c), c);
+    float4 sf = surf.read(c);
+    float relief = reliefNext.read(c).x;
+    if (relief != sf.w) surf.write(carnet::f4(sf.xyz, relief), c);
 }
 
 // ---------------------------------------------------------------------------
@@ -875,9 +889,11 @@ kernel void k_coarseCopy(constant CarnetUniforms& U                [[buffer(BUF_
 kernel void k_oilBrushLoad(constant CarnetUniforms& U                   [[buffer(BUF_UNIFORMS)]],
                            texture2d<float, access::write> brushOut     [[texture(TEX_BRUSH_OUT)]],
                            texture2d<float, access::write> brushInkOut  [[texture(TEX_BRUSH_INK_OUT)]],
+                           texture2d<float, access::write> reliefOut    [[texture(TEX_BRUSH_RELIEF_OUT)]],
                            uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= uint(CARNET_BRUSH_RES) || gid.y >= uint(CARNET_BRUSH_RES)) return;
+    reliefOut.write(float4(0.0f), gid);
     float2 uv = (carnet::toF2(gid) + 0.5f) / float(CARNET_BRUSH_RES) * 2.0f - 1.0f;
     if (U.flags == CARNET_EXCHANGE_INK) {
         // Ink brush: no paint, its tip full of its own ink or water.
@@ -933,6 +949,26 @@ static inline carnet::OilSide sampleBrush(texture2d<float, access::read> brush, 
     return s;
 }
 
+// Relief of the paint sampleBrush finds there: each texel's by its volume.
+static inline float sampleBrushRelief(texture2d<float, access::read> brush, texture2d<float, access::read> relief, float2 uv)
+{
+    float res = float(CARNET_BRUSH_RES);
+    float2 tc = (uv * 0.5f + 0.5f) * res - 0.5f;
+    float2 f0 = floor(tc);
+    float2 f = tc - f0;
+    int2 i0 = carnet::toI2(f0);
+    float acc = 0.0f, volume = 0.0f;
+    for (int j = 0; j < 2; ++j) {
+        for (int i = 0; i < 2; ++i) {
+            int2 q = carnet::i2(clamp(i0.x + i, 0, CARNET_BRUSH_RES - 1), clamp(i0.y + j, 0, CARNET_BRUSH_RES - 1));
+            float v = (i == 0 ? 1.0f - f.x : f.x) * (j == 0 ? 1.0f - f.y : f.y) * brush.read(carnet::toU2(q)).w;
+            acc += relief.read(carnet::toU2(q)).x * v;
+            volume += v;
+        }
+    }
+    return volume > 1e-6f ? acc / volume : 0.0f;
+}
+
 // ---------------------------------------------------------------------------
 // Brush dab, brush side: every brush texel trades paint and wet ink with
 // the canvas point beneath it, then the brush is topped up from its belly.
@@ -955,6 +991,8 @@ kernel void k_oilBrush(constant CarnetUniforms& U                     [[buffer(B
                        texture2d<float, access::write> brushInkOut    [[texture(TEX_BRUSH_INK_OUT)]],
                        texture2d<float, access::read> lead            [[texture(TEX_LEAD)]],
                        texture2d<float, access::read> soluble         [[texture(TEX_SOLUBLE)]],
+                       texture2d<float, access::read> reliefIn        [[texture(TEX_BRUSH_RELIEF_IN)]],
+                       texture2d<float, access::write> reliefOut      [[texture(TEX_BRUSH_RELIEF_OUT)]],
                        uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= uint(CARNET_BRUSH_RES) || gid.y >= uint(CARNET_BRUSH_RES)) return;
@@ -966,6 +1004,7 @@ kernel void k_oilBrush(constant CarnetUniforms& U                     [[buffer(B
     brush.c = b.xyz;
     brush.v = b.w;
     float4 carried = brushInkIn.read(gid);
+    float relief = reliefIn.read(gid).x;
 
     float R = U.tool.radius;
     float pr = saturate(U.dab.pressure);
@@ -991,6 +1030,7 @@ kernel void k_oilBrush(constant CarnetUniforms& U                     [[buffer(B
                 // Dry ink and pencil under the paint, as the canvas side bakes them.
                 carnet::OilBakeOut bk = carnet::oilBake(base.read(c), ol, stain.read(c), ink.read(c).xyz, 0.0f, float3(0.0f));
                 carnet::OilSide canvas = carnet::oilCanvasForPickup(bk.oil, ol.w, sf.x, lead.read(c).xyz);
+                if (!oilMode) relief = carnet::inkPaintBrushRelief(touch, canvas.v, sf.w, brush.v, relief);
                 brush = oilMode ? carnet::oilBrushExchange(kp, q, pr, canvas, brush)
                                 : carnet::inkPaintBrush(touch, canvas, brush);
             }
@@ -1028,6 +1068,7 @@ kernel void k_oilBrush(constant CarnetUniforms& U                     [[buffer(B
     }
     brushOut.write(carnet::f4(brush.c, brush.v), gid);
     brushInkOut.write(carried, gid);
+    reliefOut.write(float4(relief), gid);
 }
 
 // ---------------------------------------------------------------------------
@@ -1048,6 +1089,7 @@ kernel void k_oilCanvas(constant CarnetUniforms& U                     [[buffer(
                         texture2d<float, access::read_write> lead      [[texture(TEX_LEAD)]],
                         texture2d<float, access::sample> field         [[texture(TEX_CFIELD)]],
                         texture2d<float, access::read_write> soluble   [[texture(TEX_SOLUBLE)]],
+                        texture2d<float, access::read> reliefIn        [[texture(TEX_BRUSH_RELIEF_IN)]],
                         uint2 gid [[thread_position_in_grid]])
 {
     if (int(gid.x) >= U.rectSize.x || int(gid.y) >= U.rectSize.y) return;
@@ -1144,7 +1186,8 @@ kernel void k_oilCanvas(constant CarnetUniforms& U                     [[buffer(
 
     float relief = oilMode ? carnet::oilReliefMix(sf.w, carnet::oilReliefOf(U.tool.paintDensity), laid,
                                                  canvas.v + sf.z)
-                           : sf.w;
+                           : carnet::inkPaintCanvasRelief(touch, before, sf.z, sf.w, brush.v,
+                                                          sampleBrushRelief(brushIn, reliefIn, uv));
     base.write(bk.base, c);
     oil.write(carnet::f4(canvas.c, canvas.v), c);
     surf.write(carnet::f4(0.0f, sf.y, sf.z, relief), c);

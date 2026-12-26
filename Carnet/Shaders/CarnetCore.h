@@ -2611,6 +2611,30 @@ SPL_INLINE OilSide inkPaintBrush(PaintTouch t, OilSide canvas, OilSide brush)
     return o;
 }
 
+// Paint keeps its relief (surf.w, how much its density lets it stand up)
+// wherever the ink brush takes it. Left behind at the default instead, soft
+// or stiff paint would stand at another height on either side of its old
+// edge, however level it lies, and the light would draw that edge as a line.
+SPL_INLINE float paintReliefMix(float a, float volumeA, float b, float volumeB)
+{
+    float v = max(volumeA, 0.0f) + max(volumeB, 0.0f);
+    return v > 1e-6f ? mix(a, b, saturate(max(volumeB, 0.0f) / v)) : a;
+}
+
+// Relief on the canvas, with `dryH` of dried paint under the wet (they
+// share it), and in the brush, after the same trade.
+SPL_INLINE float inkPaintCanvasRelief(PaintTouch t, float canvasV, float dryH, float relief, float brushV, float carried)
+{
+    PaintFlux f = inkPaintFlux(t, canvasV, brushV);
+    return paintReliefMix(relief, canvasV - f.up + dryH, carried, f.down);
+}
+
+SPL_INLINE float inkPaintBrushRelief(PaintTouch t, float canvasV, float relief, float brushV, float carried)
+{
+    PaintFlux f = inkPaintFlux(t, canvasV, brushV);
+    return paintReliefMix(carried, brushV - f.down, relief, f.up);
+}
+
 // ---------------------------------------------------------------------------
 // Paint settling
 //
@@ -2636,6 +2660,13 @@ struct PaintCell {
     float4 oil;     // colour, volume
     float fluid;
     float dt;       // seconds this cell advances, 0 = wall
+    float relief;   // surf.w, and the dried paint under the wet, which shares it
+    float dryH;
+};
+
+struct PaintSettled {
+    float4 oil;
+    float relief;
 };
 
 struct PaintFace {
@@ -2674,9 +2705,14 @@ SPL_INLINE OilSide paintTakes(OilSide me, float4 from, float volume)
     return o;
 }
 
-SPL_INLINE float4 paintSettle(PaintCell me, PaintCell l, PaintCell r, PaintCell u, PaintCell d, CarnetSurfaceParams S)
+// The paint's relief goes with it, so soft and stiff paint meeting under the
+// water work into each other as their colours do.
+SPL_INLINE PaintSettled paintSettle(PaintCell me, PaintCell l, PaintCell r, PaintCell u, PaintCell d, CarnetSurfaceParams S)
 {
-    if (me.oil.w < PAINT_PINNED || me.fluid <= 0.0f || me.dt <= 0.0f) return me.oil;
+    PaintSettled s;
+    s.oil = me.oil;
+    s.relief = me.relief;
+    if (me.oil.w < PAINT_PINNED || me.fluid <= 0.0f || me.dt <= 0.0f) return s;
     PaintCell n[4] = { l, r, u, d };
     float in[4];
     OilSide o;
@@ -2688,8 +2724,12 @@ SPL_INLINE float4 paintSettle(PaintCell me, PaintCell l, PaintCell r, PaintCell 
         in[i] = max(-f.flow, 0.0f) + f.trade;
     }
     o.v = max(o.v, 0.0f);
-    for (int i = 0; i < 4; ++i) o = paintTakes(o, n[i].oil, in[i]);
-    return f4(o.c, o.v);
+    for (int i = 0; i < 4; ++i) {
+        s.relief = paintReliefMix(s.relief, o.v + me.dryH, n[i].relief, in[i]);
+        o = paintTakes(o, n[i].oil, in[i]);
+    }
+    s.oil = f4(o.c, o.v);
+    return s;
 }
 
 // ---------------------------------------------------------------------------

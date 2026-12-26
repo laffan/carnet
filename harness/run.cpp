@@ -131,9 +131,9 @@ int main(int argc, char** argv)
         // A marker's water field carries its chisel toggle (strokegen).
         e.U.tool.chisel = tool == CARNET_TOOL_MARKER ? water : 0.0f;
         e.U.tool.presence = presence;
-        // Not in the .dabs format: the app's default; a sponge's softness
-        // travels in the presence field.
-        e.U.tool.paintDensity = tool == CARNET_TOOL_SPONGE ? presence : 0.5f;
+        // An oil brush's density and a sponge's softness travel in the
+        // presence field, which neither uses.
+        e.U.tool.paintDensity = tool == CARNET_TOOL_SPONGE || tool == CARNET_TOOL_OIL ? presence : 0.5f;
         e.U.tool.color = simd_float4{cr, cg, cb, 1.0f};
         // Not in the .dabs format either: the sponge's outline.
         e.U.tool.shape = getenv("CARNET_SPONGE_SHAPE") ? float(atof(getenv("CARNET_SPONGE_SHAPE"))) : 0.0f;

@@ -39,7 +39,7 @@ struct Engine {
     CarnetUniforms U{};          // canvas-wide fields kept here
     Tex4 paper, base, surf, oil, ink, inkNext, stain, lead, soluble;
     Tex4 cWater, cPaper, cField, cFieldNext;
-    Tex4 brushA, brushB, brushInkA, brushInkB;
+    Tex4 brushA, brushB, brushInkA, brushInkB, brushReliefA, brushReliefB, reliefNext;
     // What the sponge holds, kept from stroke to stroke.
     Tex4 spongeA, spongeB, spongeInkA, spongeInkB, spongeLeadA, spongeLeadB;
     bool spongeClean = true;
