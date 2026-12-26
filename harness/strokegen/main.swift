@@ -560,6 +560,26 @@ func inkThroughOilScenario(only: Int?, density: Float = 0.5, under: Float? = nil
     return a
 }
 
+/// Dots of wet red oil, soft, default and stiff, with something that lays no
+/// paint of its own dragged down through each: a sponge, or an unloaded oil
+/// brush at the default density.
+func dragThroughOilScenario(sponge: Bool) -> [Action] {
+    var a: [Action] = []
+    for (i, density) in [Float(0.15), 0.5, 0.9].enumerated() {
+        let x = 120 + Float(i) * 240
+        a.append(.stroke(StrokeSpec(tool: .oil, radius: 34, presence: density, color: color(168, 36, 22), duration: 2.5,
+                                    path: { t in
+                                        let r = 41 * t, th = t * 5 * 2 * Float.pi
+                                        return SIMD2(x + r * cos(th), 135 + r * sin(th))
+                                    }, pressure: { _ in 0.8 })))
+        a.append(.stroke(StrokeSpec(tool: sponge ? .sponge : .oil, radius: 34, load: sponge ? 0.8 : 0,
+                                    presence: sponge ? 0.7 : 0.5, color: color(168, 36, 22), duration: 0.9,
+                                    path: line(SIMD2(x, 60), SIMD2(x, 400)), pressure: { _ in 0.7 })))
+    }
+    a.append(.snapshot(0))
+    return a
+}
+
 /// One set of marks shown on each paper in turn: graphite and coloured
 /// pencil, an ink wash and line, oil paint. The paper changes underneath.
 func paperSwitchScenario() -> [Action] {
@@ -762,6 +782,7 @@ case "flow": sim = Simulator(width: 160, height: 64)
 case "blend": sim = Simulator(width: 640, height: 270)
 case "same-colour": sim = Simulator(width: 1380, height: 450)
 case "ink-through-oil": sim = Simulator(width: args.count > 3 ? 240 : 720, height: 560)
+case "sponge-through-oil", "oil-through-oil": sim = Simulator(width: 720, height: 460)
 case "papers": sim = Simulator(width: 600, height: 230)
 case "stamps": sim = Simulator(width: 800, height: 560)
 case "trim": sim = Simulator(width: 800, height: 300)
@@ -781,6 +802,8 @@ case "same-colour": sim.run(sameColourScenario())
 case "ink-through-oil": sim.run(inkThroughOilScenario(only: args.count > 3 ? Int(args[3]) : nil,
                                                     density: args.count > 4 ? Float(args[4]) ?? 0.5 : 0.5,
                                                     under: args.count > 5 ? Float(args[5]) : nil))
+case "sponge-through-oil": sim.run(dragThroughOilScenario(sponge: true))
+case "oil-through-oil": sim.run(dragThroughOilScenario(sponge: false))
 case "papers": sim.run(paperSwitchScenario())
 case "stamps": sim.run(stampScenario())
 case "markers": sim.run(markerScenario())

@@ -943,6 +943,95 @@ void spongeSmearsOil()
     check(printed > 1, "the sponge prints the paint it holds");
 }
 
+// Soft and stiff paint keep their relief in the sponge: where it is smeared
+// past its edge, and where the next stroke prints it. Left at the default,
+// it steps at the paint's old edge, and the light draws a line there.
+struct SpongedRelief {
+    double laid;       // relief of the paint on the bar
+    double smear;      // furthest the smear's is from it
+    double print;      // and the next stroke's print's
+    double line;       // brightest thin line about the bar's old edge, where the smear covers the paper
+};
+
+SpongedRelief spongedRelief(float density)
+{
+    Engine e;
+    e.init(220, 80, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+    e.U.tool.kind = CARNET_TOOL_OIL;
+    e.U.tool.radius = 26;
+    e.U.tool.load = 1;
+    e.U.tool.bristles = 30;
+    e.U.tool.paintDensity = density;
+    e.U.tool.color = carnet::f4(.4f, .02f, .01f, 1);
+    for (float y = 0; y <= 80; y += 2) {
+        auto d = contact(40, y, .9f);
+        d.dir = {0, 1};
+        d.azimuth = {1, 0};
+        d.ds = 2;
+        d.dt = 1.0f / 120;
+        d.reservoir = 1;
+        if (y == 0) e.oilBrushLoad(d, 1);
+        e.oilDab(d);
+    }
+    e.U.tool.kind = CARNET_TOOL_SPONGE;
+    e.U.tool.radius = 20;
+    e.U.tool.load = .8f;
+    e.U.tool.paintDensity = .7f;
+    e.spongeRinse();
+    for (float x = 40; x <= 120; x += 2) {
+        auto d = contact(x, 40, .8f, .3f);
+        d.ds = 2;
+        d.dt = 1.0f / 240;
+        d.travel = x - 40;
+        e.spongeDab(d, 0);
+    }
+    e.spongeSoak();
+    float t = 0;
+    press(e, 190, 40, .7f, t);
+    SpongedRelief o{};
+    o.laid = e.surf.read(40, 6).w;
+    for (int y = 0; y < e.H; ++y) for (int x = 70; x < e.W; ++x) {
+        if (e.oil.read(x, y).w < .02f) continue;
+        double& far = x < 150 ? o.smear : o.print;
+        far = std::max(far, std::abs(e.surf.read(x, y).w - o.laid));
+    }
+    std::vector<uint8_t> image;
+    e.composite(image);
+    auto lit = [&](int x, int y) {
+        const uint8_t* c = &image[size_t(y * e.W + x) * 3];
+        return (c[0] + c[1] + c[2]) / 3.0;
+    };
+    // A line is brighter than the paint to either side of it (the shoulder
+    // of the bar, further in, is lit too, but falls into shade at the edge).
+    for (int x = 60; x < 70; ++x) {
+        double line = 0;
+        int rows = 0;
+        for (int y = 26; y < 54; ++y) {
+            bool covered = true;
+            for (int k = -3; k <= 3; ++k) covered = covered && carnet::oilCoverage(e.oil.read(x + k, y).w) > .95f;
+            if (!covered) continue;
+            line += lit(x, y) - std::max(lit(x - 3, y), lit(x + 3, y));
+            ++rows;
+        }
+        if (rows >= 4) o.line = std::max(o.line, line / rows);
+    }
+    return o;
+}
+
+void spongeKeepsRelief()
+{
+    const float densities[3] = {.15f, .5f, .9f};
+    SpongedRelief r[3];
+    for (int i = 0; i < 3; ++i) {
+        r[i] = spongedRelief(densities[i]);
+        std::printf("sponge through paint of density %.2f: relief %.2f, off by %.3f in the smear and %.3f in the next print; "
+                    "line at the old edge %.1f levels\n", densities[i], r[i].laid, r[i].smear, r[i].print, r[i].line);
+        check(r[i].smear < .02 && r[i].print < .02, "a sponge carries paint with its relief");
+    }
+    check(r[0].line < 5, "no bright line is left at the old edge of soft paint");
+    check(std::abs(r[0].laid) > .4 && std::abs(r[2].laid) > .4, "soft and stiff paint differ in relief");
+}
+
 // Ink over, in and under paint. Pigment of the paint's own colour changes
 // nothing, whether the paint is wet or dried, whichever is laid first and
 // where the brush drags the paint out thin; black still darkens every
@@ -1653,6 +1742,7 @@ int main()
     spongeLeavesDryMarks();
     spongeOnGrades();
     spongeSmearsOil();
+    spongeKeepsRelief();
     inkOnOwnColour();
     inkBrushInPaint();
     paintReliefSettles();

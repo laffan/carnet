@@ -446,6 +446,8 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var spongeInkB: MTLTexture!
     private var spongeLeadA: MTLTexture!
     private var spongeLeadB: MTLTexture!
+    private var spongeReliefA: MTLTexture!   // of its paint, as brushReliefA
+    private var spongeReliefB: MTLTexture!
     // Coarse ink grid (CARNET_INK_COARSE px per cell).
     private var coarseW = 0
     private var coarseH = 0
@@ -813,6 +815,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         spongeInkB = makeTexture(.rgba16Float, br, br)
         spongeLeadA = makeTexture(.rgba16Float, br, br)
         spongeLeadB = makeTexture(.rgba16Float, br, br)
+        spongeReliefA = makeTexture(.r16Float, br, br)
+        spongeReliefB = makeTexture(.r16Float, br, br)
         resetSponge()
         let cs = Int(CARNET_INK_COARSE)
         coarseW = (w + cs - 1) / cs
@@ -3725,7 +3729,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
 
     private var spongeLayers: [(texture: MTLTexture, bytes: Int)] {
-        [(spongeA, 16), (spongeInkA, 8), (spongeLeadA, 8)]
+        [(spongeA, 16), (spongeInkA, 8), (spongeLeadA, 8), (spongeReliefA, 2)]
     }
 
     /// At the start of a stroke: what the sponge holds soaks through it, or
@@ -3748,12 +3752,15 @@ final class Renderer: NSObject, MTKViewDelegate {
         enc.setTexture(spongeInkB, index: Int(TEX_BRUSH_INK_OUT))
         enc.setTexture(spongeLeadA, index: Int(TEX_BRUSH_LEAD_IN))
         enc.setTexture(spongeLeadB, index: Int(TEX_BRUSH_LEAD_OUT))
+        enc.setTexture(spongeReliefA, index: Int(TEX_BRUSH_RELIEF_IN))
+        enc.setTexture(spongeReliefB, index: Int(TEX_BRUSH_RELIEF_OUT))
     }
 
     private func swapSponge() {
         swap(&spongeA, &spongeB)
         swap(&spongeInkA, &spongeInkB)
         swap(&spongeLeadA, &spongeLeadB)
+        swap(&spongeReliefA, &spongeReliefB)
     }
 
     // Sequential: each dab trades with what the last left, on the canvas

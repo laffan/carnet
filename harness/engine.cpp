@@ -109,7 +109,7 @@ void Engine::init(int width, int height, int surfaceKind, float pxPerMM, float r
     for (Tex4* t : {&paper, &base, &surf, &oil, &ink, &inkNext, &reliefNext, &stain, &lead, &soluble}) t->init(W, H);
     for (Tex4* t : {&cWater, &cPaper, &cField, &cFieldNext}) t->init(CW, CH);
     for (Tex4* t : {&brushA, &brushB, &brushInkA, &brushInkB, &brushReliefA, &brushReliefB, &spongeA, &spongeB,
-                    &spongeInkA, &spongeInkB, &spongeLeadA, &spongeLeadB}) t->init(CARNET_BRUSH_RES, CARNET_BRUSH_RES);
+                    &spongeInkA, &spongeInkB, &spongeLeadA, &spongeLeadB, &spongeReliefA, &spongeReliefB}) t->init(CARNET_BRUSH_RES, CARNET_BRUSH_RES);
     int n = TX * TY;
     tileState.assign(n, 0);
     freshUntil.assign(n, 0);
@@ -1135,7 +1135,7 @@ void Engine::inkBrushDab(const CarnetDab& dab, double now, bool nearPaint)
 
 void Engine::spongeRinse()
 {
-    for (Tex4* t : {&spongeA, &spongeInkA, &spongeLeadA}) std::fill(t->d.begin(), t->d.end(), float4(0.0f));
+    for (Tex4* t : {&spongeA, &spongeInkA, &spongeLeadA, &spongeReliefA}) std::fill(t->d.begin(), t->d.end(), float4(0.0f));
     spongeClean = true;
 }
 
@@ -1148,24 +1148,27 @@ void Engine::spongeSoak()
     for (int gy = 0; gy < N; ++gy) {
         for (int gx = 0; gx < N; ++gx) {
             float2 uv = (f2(float(gx), float(gy)) + 0.5f) / float(N) * 2.0f - 1.0f;
-            SpongeHeld h{spongeA.read(gx, gy), spongeInkA.read(gx, gy), spongeLeadA.read(gx, gy)};
+            SpongeHeld h{spongeA.read(gx, gy), spongeInkA.read(gx, gy), spongeLeadA.read(gx, gy), spongeReliefA.read(gx, gy).x};
             if (dot(uv, uv) < 1.0f) {
                 SpongeSoak s = spongeSoakStart();
                 for (int i = 0; i < 16; ++i) {
                     float2 q = uv + spongeSoakTap(i);
                     int2 t = dot(q, q) >= 1.0f ? i2(gx, gy) : toI2(floor((q * 0.5f + 0.5f) * float(N)));
-                    s = spongeSoakAdd(s, spongeA.read(t.x, t.y), spongeInkA.read(t.x, t.y), spongeLeadA.read(t.x, t.y));
+                    s = spongeSoakAdd(s, spongeA.read(t.x, t.y), spongeInkA.read(t.x, t.y), spongeLeadA.read(t.x, t.y),
+                                      spongeReliefA.read(t.x, t.y).x);
                 }
                 h = spongeSoakEnd(s, h);
             }
             spongeB.write(toHalf(h.paint), gx, gy);
             spongeInkB.write(toHalf(h.ink), gx, gy);
             spongeLeadB.write(toHalf(h.lead), gx, gy);
+            spongeReliefB.write(toHalf(float4(h.relief)), gx, gy);
         }
     }
     std::swap(spongeA, spongeB);
     std::swap(spongeInkA, spongeInkB);
     std::swap(spongeLeadA, spongeLeadB);
+    std::swap(spongeReliefA, spongeReliefB);
 }
 
 // k_spongeHeld, then k_spongeCanvas
@@ -1184,7 +1187,7 @@ void Engine::spongeDab(const CarnetDab& dab, double now)
     for (int gy = 0; gy < N; ++gy) {
         for (int gx = 0; gx < N; ++gx) {
             float2 uv = (f2(float(gx), float(gy)) + 0.5f) / float(N) * 2.0f - 1.0f;
-            SpongeHeld h{spongeA.read(gx, gy), spongeInkA.read(gx, gy), spongeLeadA.read(gx, gy)};
+            SpongeHeld h{spongeA.read(gx, gy), spongeInkA.read(gx, gy), spongeLeadA.read(gx, gy), spongeReliefA.read(gx, gy).x};
             float2 x = spongeCanvasPoint(uv, dab, R);
             int2 p = toI2(floor(x));
             if (dot(uv, uv) < 1.0f && inside(p.x, p.y)) {
@@ -1205,6 +1208,7 @@ void Engine::spongeDab(const CarnetDab& dab, double now)
             spongeB.write(toHalf(h.paint), gx, gy);
             spongeInkB.write(toHalf(h.ink), gx, gy);
             spongeLeadB.write(toHalf(h.lead), gx, gy);
+            spongeReliefB.write(toHalf(float4(h.relief)), gx, gy);
         }
     }
 
@@ -1218,7 +1222,8 @@ void Engine::spongeDab(const CarnetDab& dab, double now)
             SpongeTouch t = spongeTouch(x, dab, U.tool, U.surface);
             if (t.bear <= 0.002f) continue;
             OilSide paint = sampleBrush(spongeA, uv);
-            SpongeHeld h{f4(paint.c, paint.v), sampleBrushInk(spongeInkA, uv), sampleBrushInk(spongeLeadA, uv)};
+            SpongeHeld h{f4(paint.c, paint.v), sampleBrushInk(spongeInkA, uv), sampleBrushInk(spongeLeadA, uv),
+                         sampleBrushRelief(spongeA, spongeReliefA, uv)};
             SpongeCell cell = cellAt(xx, y);
             SpongeOut o = spongeWork(t, dab, U.tool, R, paper.read(xx, y).x, moistureAt(xx, y), cell, h, true);
             if (o.cell.soluble != cell.soluble) soluble.write(toHalf(float4(o.cell.soluble)), xx, y);
@@ -1235,6 +1240,7 @@ void Engine::spongeDab(const CarnetDab& dab, double now)
     std::swap(spongeA, spongeB);
     std::swap(spongeInkA, spongeInkB);
     std::swap(spongeLeadA, spongeLeadB);
+    std::swap(spongeReliefA, spongeReliefB);
     if (!r.empty())
         for (int ty = r.y0 / CARNET_TILE_SIZE; ty <= (r.y1 - 1) / CARNET_TILE_SIZE; ++ty)
             for (int tx = r.x0 / CARNET_TILE_SIZE; tx <= (r.x1 - 1) / CARNET_TILE_SIZE; ++tx)

@@ -2612,7 +2612,7 @@ SPL_INLINE OilSide inkPaintBrush(PaintTouch t, OilSide canvas, OilSide brush)
 }
 
 // Paint keeps its relief (surf.w, how much its density lets it stand up)
-// wherever the ink brush takes it. Left behind at the default instead, soft
+// wherever the ink brush or the sponge takes it. Left behind at the default instead, soft
 // or stiff paint would stand at another height on either side of its old
 // edge, however level it lies, and the light would draw that edge as a line.
 SPL_INLINE float paintReliefMix(float a, float volumeA, float b, float volumeB)
@@ -3209,6 +3209,7 @@ struct SpongeHeld {
     float4 paint;    // rgb, volume
     float4 ink;      // pigment rgb, water
     float4 lead;     // density rgb, amount
+    float  relief;   // of the paint, as surf.w
 };
 
 struct SpongeOut {
@@ -3289,11 +3290,13 @@ SPL_INLINE SpongeOut spongeWork(SpongeTouch t, CarnetDab d, CarnetToolParams T, 
                 o.cell.base = bk.base;
                 o.cell.oil = f4(n.c, n.v);
                 o.cell.surf.x = 0.0f;
+                o.cell.surf.w = paintReliefMix(c.surf.w, c.oil.w - f.up + c.surf.z, h.relief, f.down);
                 o.cell.stain = left;
                 o.cell.soluble = max(o.cell.soluble, 0.0f);
             } else {
                 OilSide n = spongePaintHeld(f, canvas, held);
                 o.held.paint = f4(n.c, n.v);
+                o.held.relief = paintReliefMix(h.relief, h.paint.w - f.down, c.surf.w, f.up);
             }
             o.painted = true;
         }
@@ -3308,6 +3311,7 @@ struct SpongeSoak {
     float4 paint;    // rgb times volume, volume
     float4 ink;
     float4 lead;     // density times amount, amount
+    float  relief;   // times volume
     float  n;
 };
 
@@ -3317,15 +3321,17 @@ SPL_INLINE SpongeSoak spongeSoakStart()
     s.paint = float4(0.0f);
     s.ink = float4(0.0f);
     s.lead = float4(0.0f);
+    s.relief = 0.0f;
     s.n = 0.0f;
     return s;
 }
 
-SPL_INLINE SpongeSoak spongeSoakAdd(SpongeSoak s, float4 paint, float4 ink, float4 lead)
+SPL_INLINE SpongeSoak spongeSoakAdd(SpongeSoak s, float4 paint, float4 ink, float4 lead, float relief)
 {
     s.paint += f4(paint.xyz * paint.w, paint.w);
     s.ink += ink;
     s.lead += f4(lead.xyz * lead.w, lead.w);
+    s.relief += relief * paint.w;
     s.n += 1.0f;
     return s;
 }
@@ -3339,6 +3345,7 @@ SPL_INLINE SpongeHeld spongeSoakEnd(SpongeSoak s, SpongeHeld h)
     SpongeHeld o;
     // Traces are let go, so a sponge pressed out comes clean.
     o.paint = p.w > 1e-3f ? f4(p.xyz / p.w, p.w) : float4(0.0f);
+    o.relief = p.w > 1e-3f ? mix(h.relief * h.paint.w, s.relief * w, SPONGE_SOAK_OIL) / p.w : 0.0f;
     o.ink = lerp(h.ink, s.ink * w, SPONGE_SOAK_INK);
     if (o.ink.w < 1e-3f) o.ink = float4(0.0f);
     o.lead = g.w > 1e-5f ? f4(g.xyz / g.w, g.w) : float4(0.0f);

@@ -1210,6 +1210,8 @@ kernel void k_spongeSoak(constant CarnetUniforms& U                     [[buffer
                          texture2d<float, access::write> brushInkOut    [[texture(TEX_BRUSH_INK_OUT)]],
                          texture2d<float, access::read> brushLeadIn     [[texture(TEX_BRUSH_LEAD_IN)]],
                          texture2d<float, access::write> brushLeadOut   [[texture(TEX_BRUSH_LEAD_OUT)]],
+                         texture2d<float, access::read> reliefIn        [[texture(TEX_BRUSH_RELIEF_IN)]],
+                         texture2d<float, access::write> reliefOut      [[texture(TEX_BRUSH_RELIEF_OUT)]],
                          uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= uint(CARNET_BRUSH_RES) || gid.y >= uint(CARNET_BRUSH_RES)) return;
@@ -1217,6 +1219,7 @@ kernel void k_spongeSoak(constant CarnetUniforms& U                     [[buffer
         brushOut.write(float4(0.0f), gid);
         brushInkOut.write(float4(0.0f), gid);
         brushLeadOut.write(float4(0.0f), gid);
+        reliefOut.write(float4(0.0f), gid);
         return;
     }
     float2 uv = (carnet::toF2(gid) + 0.5f) / float(CARNET_BRUSH_RES) * 2.0f - 1.0f;
@@ -1224,6 +1227,7 @@ kernel void k_spongeSoak(constant CarnetUniforms& U                     [[buffer
     h.paint = brushIn.read(gid);
     h.ink = brushInkIn.read(gid);
     h.lead = brushLeadIn.read(gid);
+    h.relief = reliefIn.read(gid).x;
     if (dot(uv, uv) < 1.0f) {
         carnet::SpongeSoak s = carnet::spongeSoakStart();
         for (int i = 0; i < 16; ++i) {
@@ -1231,13 +1235,15 @@ kernel void k_spongeSoak(constant CarnetUniforms& U                     [[buffer
             float2 q = uv + carnet::spongeSoakTap(i);
             uint2 t = dot(q, q) >= 1.0f ? gid
                     : carnet::toU2(carnet::toI2(floor((q * 0.5f + 0.5f) * float(CARNET_BRUSH_RES))));
-            s = carnet::spongeSoakAdd(s, brushIn.read(t), brushInkIn.read(t), brushLeadIn.read(t));
+            s = carnet::spongeSoakAdd(s, brushIn.read(t), brushInkIn.read(t), brushLeadIn.read(t),
+                                      reliefIn.read(t).x);
         }
         h = carnet::spongeSoakEnd(s, h);
     }
     brushOut.write(h.paint, gid);
     brushInkOut.write(h.ink, gid);
     brushLeadOut.write(h.lead, gid);
+    reliefOut.write(float4(h.relief), gid);
 }
 
 // The sponge's ink at uv, or at `gid` where uv is past its edge.
@@ -1263,6 +1269,8 @@ kernel void k_spongeHeld(constant CarnetUniforms& U                     [[buffer
                          texture2d<float, access::write> brushInkOut    [[texture(TEX_BRUSH_INK_OUT)]],
                          texture2d<float, access::read> brushLeadIn     [[texture(TEX_BRUSH_LEAD_IN)]],
                          texture2d<float, access::write> brushLeadOut   [[texture(TEX_BRUSH_LEAD_OUT)]],
+                         texture2d<float, access::read> reliefIn        [[texture(TEX_BRUSH_RELIEF_IN)]],
+                         texture2d<float, access::write> reliefOut      [[texture(TEX_BRUSH_RELIEF_OUT)]],
                          uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= uint(CARNET_BRUSH_RES) || gid.y >= uint(CARNET_BRUSH_RES)) return;
@@ -1271,6 +1279,7 @@ kernel void k_spongeHeld(constant CarnetUniforms& U                     [[buffer
     h.paint = brushIn.read(gid);
     h.ink = brushInkIn.read(gid);
     h.lead = brushLeadIn.read(gid);
+    h.relief = reliefIn.read(gid).x;
     float R = U.tool.radius;
     float2 x = carnet::spongeCanvasPoint(uv, U.dab, R);
     int2 p = carnet::toI2(floor(x));
@@ -1301,6 +1310,7 @@ kernel void k_spongeHeld(constant CarnetUniforms& U                     [[buffer
     brushOut.write(h.paint, gid);
     brushInkOut.write(h.ink, gid);
     brushLeadOut.write(h.lead, gid);
+    reliefOut.write(float4(h.relief), gid);
 }
 
 kernel void k_spongeCanvas(constant CarnetUniforms& U                     [[buffer(BUF_UNIFORMS)]],
@@ -1316,6 +1326,7 @@ kernel void k_spongeCanvas(constant CarnetUniforms& U                     [[buff
                            texture2d<float, access::read> brushIn         [[texture(TEX_BRUSH_IN)]],
                            texture2d<float, access::read> brushInkIn      [[texture(TEX_BRUSH_INK_IN)]],
                            texture2d<float, access::read> brushLeadIn     [[texture(TEX_BRUSH_LEAD_IN)]],
+                           texture2d<float, access::read> reliefIn        [[texture(TEX_BRUSH_RELIEF_IN)]],
                            uint2 gid [[thread_position_in_grid]])
 {
     if (int(gid.x) >= U.rectSize.x || int(gid.y) >= U.rectSize.y) return;
@@ -1334,6 +1345,7 @@ kernel void k_spongeCanvas(constant CarnetUniforms& U                     [[buff
     h.paint = carnet::f4(paint.c, paint.v);
     h.ink = sampleBrushInk(brushInkIn, uv);
     h.lead = sampleBrushInk(brushLeadIn, uv);
+    h.relief = sampleBrushRelief(brushIn, reliefIn, uv);
     carnet::SpongeCell cell;
     cell.base = base.read(c);
     cell.surf = surf.read(c);

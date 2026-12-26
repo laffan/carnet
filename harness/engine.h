@@ -41,7 +41,7 @@ struct Engine {
     Tex4 cWater, cPaper, cField, cFieldNext;
     Tex4 brushA, brushB, brushInkA, brushInkB, brushReliefA, brushReliefB, reliefNext;
     // What the sponge holds, kept from stroke to stroke.
-    Tex4 spongeA, spongeB, spongeInkA, spongeInkB, spongeLeadA, spongeLeadB;
+    Tex4 spongeA, spongeB, spongeInkA, spongeInkB, spongeLeadA, spongeLeadB, spongeReliefA, spongeReliefB;
     bool spongeClean = true;
     uint32_t frameSeed = 1;
 
