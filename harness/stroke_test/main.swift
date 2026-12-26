@@ -375,6 +375,30 @@ do {
     require(dot.count == 1 && dot[0].ds == 0, "a marker tap is the nib's round print")
 }
 
+// In wet paint an ink brush's dabs are worked in steps: they join up from
+// one dab to the next, no further apart than the oil brush's dabs, and end
+// at the dab itself.
+do {
+    engine.begin(sample(100, 100, 30, force: 0.5), config: BrushConfig(kind: .ink, radius: 40, load: 0.8))
+    for i in 1...30 { engine.add(sample(100 + Float(i) * 12, 100, 30 + Double(i) / 120, force: 0.5)) }
+    engine.end(sample(472, 100, 30.3, force: 0.5))
+    let dabs = engine.drainDabs()
+    var steps = 0
+    for d in dabs where d.ds > 0 {
+        let fine = StrokeEngine.paintSteps(d, radius: 40)
+        let last = fine.last!
+        require(last.pos == d.pos && last.travel == d.travel, "the last step is not the dab")
+        require(abs(fine.reduce(0) { $0 + $1.ds } - d.ds) < 1e-3, "the steps do not add up to the dab's travel")
+        let r = 40 * (0.07 + 0.93 * d.pressure * (0.75 + 0.25 * d.pressure))
+        require(fine.allSatisfy { $0.ds <= 0.095 * r }, "an ink brush's steps in paint are too far apart")
+        steps = max(steps, fine.count)
+    }
+    require(steps >= 3, "an ink brush works paint only once a dab")
+    var still = dabs[0]
+    still.ds = 0
+    require(StrokeEngine.paintSteps(still, radius: 40).count == 1, "a brush at rest makes one step")
+}
+
 // Clear keeps the paper and the dry time last set: the marks drawn next are
 // redrawn on them.
 do {

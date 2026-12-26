@@ -157,6 +157,7 @@
 // k_oilBrushLoad / k_oilBrush / k_oilCanvas modes (CarnetUniforms.flags)
 #define CARNET_EXCHANGE_OIL  0   // oil brush: paint + carried ink
 #define CARNET_EXCHANGE_INK  1   // ink brush: mixes wet ink, drags wet paint
+#define CARNET_EXCHANGE_PAINT 2  // ink brush between two of its dabs: only drags wet paint
 
 // k_spongeSoak modes (CarnetUniforms.flags), at the start of each stroke
 #define CARNET_SPONGE_SOAK   0   // what the sponge holds soaks through it

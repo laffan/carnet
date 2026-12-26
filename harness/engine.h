@@ -78,6 +78,9 @@ struct Engine {
     void beginInkStroke(double now) { stirTiles = trackedWithHalo(now); }
     void oilBrushLoad(const CarnetDab& first, float load, int mode = CARNET_EXCHANGE_OIL);
     void brushDab(const CarnetDab& d, int mode, double now = 0);    // k_oilBrush + k_oilCanvas (oil or ink)
+    // One dab of an ink brush in wet media, as Renderer.encodeBrushExchange:
+    // near paint it works the paint in finer steps on the way to the dab.
+    void inkBrushDab(const CarnetDab& d, double now, bool nearPaint);
     // The sponge (Renderer: encodeSponge). A stroke starts with spongeSoak()
     // (what it holds soaks through it) or spongeRinse() (it is clean).
     void spongeRinse();
@@ -134,6 +137,7 @@ struct Engine {
 
     // Ink passes over explicit tiles (tileDt must be set for them).
     void inkFine(const std::vector<int>& tiles, std::vector<uint8_t>& flags);
+    void paintSettleTiles(const std::vector<int>& tiles, std::vector<uint8_t>& flags);
     void inkCoarse(const std::vector<int>& tiles, const std::vector<bool>& fineRan, std::vector<uint8_t>& flags);
 
     // Every tracked tile (plus halo) advanced by dt: the whole wet area at

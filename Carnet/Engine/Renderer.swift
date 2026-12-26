@@ -458,6 +458,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     // An ink stroke mixes with wet ink and drags paint once it reaches ink
     // or paint that was already on the canvas when it started.
     private var inkStrokeMixes = false
+    /// The ink stroke has reached wet paint, which its brush now works and
+    /// may carry (encodeBrushExchange).
+    private var inkStrokeInPaint = false
     private var inkStrokeOrigin = TileSet(capacity: 0)
     /// Tiles a water-soluble pencil has drawn on: an ink brush that
     /// reaches them works the pencil it dissolves (the brush exchange).
@@ -492,6 +495,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private let inFlight = DispatchSemaphore(value: Renderer.frameSlots)
     private var slot = 0
     private var fineListBuffers: [MTLBuffer] = []
+    private var paintListBuffers: [MTLBuffer] = []     // those fine tiles that may hold wet paint (k_paintSettle)
     private var coarseListBuffers: [MTLBuffer] = []
     private var tileDtBuffers: [MTLBuffer] = []
     private var tileDtWritten: [[Int]] = []
@@ -714,7 +718,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                           userInfo: [NSLocalizedDescriptionKey: "default.metallib not found"])
         }
         let names = ["k_paperInit", "k_canvasClear", "k_coarsePaper", "k_coarseClear", "k_pencil", "k_inkDeposit",
-                     "k_inkFine", "k_inkCopy", "k_inkCoarse", "k_coarseCopy", "k_oilBrushLoad",
+                     "k_inkFine", "k_inkCopy", "k_paintSettle", "k_paintCopy", "k_inkCoarse", "k_coarseCopy", "k_oilBrushLoad",
                      "k_oilBrush", "k_oilCanvas", "k_spongeSoak", "k_spongeHeld", "k_spongeCanvas",
                      "k_solvent", "k_dryAll", "k_composite", "k_shiftLayer",
                      "k_liftPiece", "k_pieceFromImage", "k_placePiece", "k_tear", "k_pieceRaster", "k_stamp",
@@ -779,7 +783,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         tipAmount = nil
         tipAmount2 = nil
         tipBase = nil
-        fineListBuffers = []; coarseListBuffers = []; tileDtBuffers = []; tileDtWritten = []
+        fineListBuffers = []; paintListBuffers = []; coarseListBuffers = []; tileDtBuffers = []; tileDtWritten = []
         compositeListBuffers = []; wetFlagBuffers = []; coarseFlagBuffers = []
         paper = makeTexture(.rgba16Float, w, h)
         base = makeTexture(.rgba16Float, w, h)
@@ -828,6 +832,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         dabBins = DabBins(capacity: n)
         for _ in 0..<Self.frameSlots {
             fineListBuffers.append(device.makeBuffer(length: n * 4, options: .storageModeShared)!)
+            paintListBuffers.append(device.makeBuffer(length: n * 8, options: .storageModeShared)!)
             coarseListBuffers.append(device.makeBuffer(length: n * 4, options: .storageModeShared)!)
             let dt = device.makeBuffer(length: n * 4, options: .storageModeShared)!
             memset(dt.contents(), 0, n * 4)
@@ -3603,6 +3608,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             dispatchRect(enc, "k_oilBrushLoad", width: Int(CARNET_BRUSH_RES), height: Int(CARNET_BRUSH_RES))
             oilStrokeCarriesInk = false
             inkStrokeMixes = false
+            inkStrokeInPaint = false
             if t.kind == .ink { inkTiles.snapshotTracked(into: &inkStrokeOrigin) }
         }
         guard !seg.dabs.isEmpty else { return }
@@ -3858,7 +3864,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         enc.setTexture(lead, index: Int(TEX_LEAD))
         enc.setTexture(cField, index: Int(TEX_CFIELD))
         enc.setTexture(soluble, index: Int(TEX_SOLUBLE))
-        for d in dabs {
+        for (d, mode) in oilMode ? dabs.map({ ($0, mode) }) : inkBrushSteps(dabs, tool: t) {
             var u = uniforms(tool: t)
             u.flags = mode
             u.dab = toCarnet(d)
@@ -3874,7 +3880,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             dispatchRect(enc, "k_oilBrush", width: Int(CARNET_BRUSH_RES), height: Int(CARNET_BRUSH_RES))
             if !r.isEmpty {
                 dispatchRect(enc, "k_oilCanvas", width: r.width, height: r.height)
-                if oilMode { grid.forEachTile(r) { oilTiles.insert($0) } }
+                if oilMode || inkStrokeInPaint { grid.forEachTile(r) { oilTiles.insert($0) } }
                 grid.forEachTile(r, margin: 1) { dirty.insert($0) }
                 // Wet ink this brush moves (or carries onward) keeps flowing
                 // and drying; plain paint strokes leave the ink passes idle.
@@ -3884,6 +3890,25 @@ final class Renderer: NSObject, MTKViewDelegate {
             swap(&brushA, &brushB)
             swap(&brushInkA, &brushInkB)
         }
+    }
+
+    /// An ink brush's dabs with their modes. Once the stroke has reached wet
+    /// paint, each has steps before it in which the brush only works the
+    /// paint (StrokeEngine.paintSteps).
+    private func inkBrushSteps(_ dabs: [Dab], tool t: ToolState) -> [(Dab, Int32)] {
+        var steps: [(Dab, Int32)] = []
+        for d in dabs {
+            if !inkStrokeInPaint {
+                grid.forEachTile(grid.contact(d, kind: .oil, radius: t.canvasRadius)) {
+                    if oilTiles.contains($0) { inkStrokeInPaint = true }
+                }
+            }
+            guard inkStrokeInPaint else { steps.append((d, Int32(CARNET_EXCHANGE_INK))); continue }
+            let fine = StrokeEngine.paintSteps(d, radius: t.canvasRadius)
+            for s in fine.dropLast() { steps.append((s, Int32(CARNET_EXCHANGE_PAINT))) }
+            if let last = fine.last { steps.append((last, Int32(CARNET_EXCHANGE_INK))) }
+        }
+        return steps
     }
 
     /// `second`: the dabs are a dual brush's second brush's (k_tip).
@@ -3921,6 +3946,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             enc.setTexture(lead, index: Int(TEX_LEAD))
             enc.setTexture(soluble, index: Int(TEX_SOLUBLE))
             enc.setTexture(cField, index: Int(TEX_CFIELD))   // .a: puddle stir
+            enc.setTexture(surf, index: Int(TEX_SURF))       // paint fills the grain the brush feels
+            enc.setTexture(oil, index: Int(TEX_OIL))
         } else {
             enc.setTexture(oil, index: Int(TEX_OIL))
             enc.setTexture(surf, index: Int(TEX_SURF))
@@ -4034,6 +4061,18 @@ final class Renderer: NSObject, MTKViewDelegate {
             enc.setTexture(soluble, index: Int(TEX_SOLUBLE))
             dispatchTiles(enc, "k_inkFine", count: plan.fine.count)
             dispatchTiles(enc, "k_inkCopy", count: plan.fine.count)
+            // Wet paint under the ink's water levels and mixes.
+            let paintList = paintListBuffers[fi].contents().assumingMemoryBound(to: SIMD2<UInt32>.self)
+            var paintCount = 0
+            for (i, t) in plan.fine.enumerated() where oilTiles.contains(t) {
+                paintList[paintCount] = SIMD2(grid.packed(t), UInt32(i))
+                paintCount += 1
+            }
+            if paintCount > 0 {
+                enc.setBuffer(paintListBuffers[fi], offset: 0, index: Int(BUF_TILES))
+                dispatchTiles(enc, "k_paintSettle", count: paintCount)
+                dispatchTiles(enc, "k_paintCopy", count: paintCount)
+            }
         }
         enc.setBuffer(coarseListBuffers[fi], offset: 0, index: Int(BUF_TILES))
         enc.setBuffer(coarseFlagBuffers[fi], offset: 0, index: Int(BUF_WET_FLAGS))

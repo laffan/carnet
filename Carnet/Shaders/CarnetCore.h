@@ -1144,7 +1144,7 @@ SPL_CONSTANT float INK_FACE_FRONT = 0.25f;
 SPL_CONSTANT float INK_DIAGONAL   = 0.5f;
 SPL_CONSTANT float INK_KCOARSE  = 20.0f;   // coarse velocity per head unit, px / s
 SPL_CONSTANT float INK_UMAX     = 40.0f;   // fastest coarse flow, px / s
-SPL_CONSTANT float INK_INTO_PAINT = 1.6f;  // ink dissolving into wet acrylic, 1 / s
+SPL_CONSTANT float INK_INTO_PAINT = 0.4f;  // ink dissolving into wet acrylic, 1 / s
 SPL_CONSTANT float INK_FLOWING  = 2.0f;    // coarse speed (px / s) that needs full-rate steps
 
 // Standing water: a film deep enough that it still lies on the surface as
@@ -1227,6 +1227,7 @@ struct InkFine {
     float  grain;  // paper relief 0..1 (fibres and tooth)
     float2 u;      // coarse velocity at this pixel, px / s
     float  stir;   // how stirred the puddle here is (coarse field), 0..1
+    float  paint;  // how much wet paint lies under the water (oilCoverage)
     float2 sw;     // eddy flow out through the right and bottom faces, px / s
     float  fib;    // fibre under this cell (inkFibre), 0..1
 };
@@ -1268,6 +1269,7 @@ SPL_INLINE InkFine inkFineMake(float4 ink, float4 paper, float4 surf, float4 oil
     c.grain = paper.x;
     c.u = field.xy;
     c.stir = saturate(field.w);
+    c.paint = oilCoverage(oil.w);
     c.sw = f2(0.0f, 0.0f);   // filled in from inkSwirlCorner by the caller
     return c;
 }
@@ -1323,6 +1325,12 @@ struct InkFlux {
     float  w;       // water a -> b
     float3 p;       // pigment a -> b
 };
+
+// Ink rides the water on and off wet paint, but does not disperse through
+// it onto the paint: what the paint takes up would draw all the ink out of
+// the paper round it.
+SPL_CONSTANT float INK_PAINT_KEEPS = 0.95f;
+SPL_INLINE float inkFree(InkFine a, InkFine b) { return 1.0f - INK_PAINT_KEEPS * max(a.paint, b.paint); }
 
 // Exchange across the face from a to b along unit axis n (computed with the
 // same result, opposite sign, from b's side).
@@ -1420,6 +1428,7 @@ SPL_INLINE InkFlux inkFaceFlux(InkFine a, InkFine b, float2 n, CarnetSurfacePara
             // wash and its front fingers ahead along the open paths.
             f.p = carried * mix(INK_INVADE_FLOW, 1.0f, gate) + (f.p - carried) * gate;
         }
+        f.p = carried + (f.p - carried) * inkFree(a, b);
     }
     return f;
 }
@@ -1572,55 +1581,115 @@ SPL_INLINE InkLocalOut inkLocal(float h, float3 p, float3 stain, float open, flo
     return o;
 }
 
-// How strongly ink worked into paint tints it, against the same ink lying
-// on top: the thinner the paint, the more, down to INK_TINT_THIN. Thinner
-// still it stays there, or a trace of paint dragged out over the paper
-// would turn black in any ink.
-SPL_CONSTANT float INK_TINT_THIN = 0.2f;
+// Ink in wet paint. The two mix as paints do, their pigments absorbing and
+// scattering side by side (kmMix): yellow into red goes orange, green into
+// red brown, and a colour into itself stays as it is. Ink on paper or on
+// dried paint is a film over it instead (inkOver).
+struct InkPigment {
+    float3 c;       // the ink's colour at full strength
+    float amount;   // how many full-strength films of it lie there
+};
 
-SPL_INLINE float inkTintStrength(float volume)
+SPL_CONSTANT float INK_FULL_BLACK = 5.5f;   // density of a black ink, thinned to grey or not
+// Dye with no body beside it is a deep ink, or was carried here by the
+// water: either way a little of a strong colour, not much of a pale one.
+SPL_CONSTANT float INK_FULL_DYE   = 4.8f;
+
+SPL_INLINE InkPigment inkPigment(float3 all, float body)
 {
-    return 0.6f / max(volume, INK_TINT_THIN);
+    InkPigment o;
+    o.c = float3(1.0f);
+    o.amount = 0.0f;
+    float4 full = inkFull(all, body);
+    float m = max(full.x, max(full.y, full.z));
+    if (m <= 0.0f) {
+        // A white ink has body and no dye.
+        o.amount = max(body, 0.0f);
+        return o;
+    }
+    float3 p = max(all, float3(0.0f));
+    float n = mix(INK_FULL_BLACK, body > 0.0f ? m : max(m, INK_FULL_DYE), full.w);
+    o.c = exp(-full.xyz * (n / m));
+    // A pale ink's dye is too thin to count its films by; its body is not.
+    float scatter = inkScatter(o.c);
+    o.amount = body > 0.0f && scatter > 0.2f ? body / scatter : max(p.x, max(p.y, p.z)) / n;
+    return o;
 }
 
-// Paint with ink of density `dens` worked in (`full` from inkFull).
-SPL_INLINE float3 inkTint(float3 paint, float volume, float3 dens, float4 full)
+// A full-strength film of ink colours paint like this volume of paint, and
+// what shows of a thick coat is its top, which is what the ink gets into.
+SPL_CONSTANT float INK_PIGMENT   = 0.42f;
+SPL_CONSTANT float INK_MIX_DEPTH = 0.35f;
+// Its pigment hides the paper as this volume of paint does.
+SPL_CONSTANT float INK_PIGMENT_HIDES = 0.10f;
+// No pigment is as pure as a colour on a screen: each gives back a little
+// of every wavelength. Without it two pure colours take everything from
+// each other, and green in red is black instead of brown. A black gives back
+// less, and as it takes the whole spectrum where a colour takes a part of
+// it, a film of it goes further in the paint.
+SPL_CONSTANT float INK_MIX_FLOOR = 0.045f;
+SPL_CONSTANT float INK_MIX_BLACK = 0.012f;
+SPL_CONSTANT float INK_BLACK_STRENGTH = 2.0f;
+
+// Paint of colour `paint` with a share of that ink mixed in.
+SPL_INLINE float3 inkMixPaint(float3 paint, float volume, InkPigment ink, float share)
 {
-    return paint * exp(-inkOnCoat(paint, dens, full) * inkTintStrength(volume));
+    float black = 1.0f - smoothstep(0.0f, 0.15f, max(ink.c.x, max(ink.c.y, ink.c.z)));
+    float v = INK_PIGMENT * mix(1.0f, INK_BLACK_STRENGTH, black) * ink.amount * share;
+    if (v <= 1e-5f) return paint;
+    float f = mix(INK_MIX_FLOOR, INK_MIX_BLACK, black);
+    float3 a = paint * (1.0f - f) + float3(f);
+    float3 b = ink.c * (1.0f - f) + float3(f);
+    float3 m = kmMix(a, clamp(volume, 0.02f, INK_MIX_DEPTH), b, v);
+    return clamp((m - float3(f)) / (1.0f - f), float3(0.0f), float3(1.0f));
 }
 
-// Ink resting on wet acrylic dissolves into it: a fraction of the
-// suspended pigment becomes a tint of the paint colour. A light ink's
-// scattering body goes in with it, and with the dye that lies there with
-// the body (left behind, the body would lose its colour and turn white).
+// Ink resting on wet acrylic goes into it, with the light ink's scattering
+// body that lies there with it (left behind, the body would lose its colour
+// and turn white).
 struct InkIntoPaint {
-    float3 paint;
+    float4 paint;   // colour, volume
     float3 p;
     float4 stain;
 };
 
 // A share t of the ink there goes into the paint.
-SPL_INLINE InkIntoPaint inkShareIntoPaint(float3 paint, float volume, float3 p, float4 stain, float t)
+SPL_INLINE InkIntoPaint inkShareIntoPaint(float4 paint, float3 p, float4 stain, float t)
 {
     InkIntoPaint o;
     o.paint = paint;
     o.p = p;
     o.stain = stain;
-    if (volume <= 0.0f || t <= 0.0f) return o;
-    o.paint = inkTint(paint, volume, p * t, inkFull(p + stain.xyz, max(stain.w, 0.0f)));
-    if (stain.w > 0.0f) {
-        o.paint = inkBodyOver(o.paint, p + stain.xyz, stain.w,
-                              inkBodyCover(stain.w * t * inkTintStrength(volume)));
-        o.stain = stain * (1.0f - t);
-    }
+    if (paint.w <= 0.0f || t <= 0.0f) return o;
+    InkPigment ink = inkPigment(p + stain.xyz, max(stain.w, 0.0f));
+    if (ink.amount <= 0.0f) return o;
+    // Pigment pressed onto the paint stays until a brush works it in; only
+    // what is in the water goes now, and its share of the body.
+    float all = p.x + p.y + p.z + stain.x + stain.y + stain.z;
+    float wet = all > 1e-5f ? (p.x + p.y + p.z) / all : 1.0f;
+    float share = t * wet;
+    o.paint = f4(inkMixPaint(paint.xyz, paint.w, ink, share),
+                 min(paint.w + INK_PIGMENT_HIDES * ink.amount * share, OIL_VMAX));
     o.p = p * (1.0f - t);
+    o.stain.w = stain.w * (1.0f - share);
     return o;
 }
 
-SPL_INLINE InkIntoPaint inkIntoPaint(float3 paint, float volume, float3 p, float4 stain, float dt)
+// The body left where the water has carried some of the dye off wet paint:
+// that much of it went too, or it would lie there white.
+SPL_INLINE float inkBodyLeft(float body, float3 before, float3 after, float3 settled, float paint)
 {
-    return inkShareIntoPaint(paint, volume, p, stain,
-                             saturate(INK_INTO_PAINT * dt) * saturate(volume * 6.0f));
+    float was = before.x + before.y + before.z;
+    float lost = max(was - (after.x + after.y + after.z), 0.0f);
+    return body * (1.0f - paint * lost / max(was + settled.x + settled.y + settled.z, 1e-5f));
+}
+
+// It goes in as fast as there is paint to take it: paint too thin to hide
+// the paper leaves the ink on the paper, where it shows.
+SPL_INLINE InkIntoPaint inkIntoPaint(float4 paint, float3 p, float4 stain, float dt)
+{
+    float cov = oilCoverage(paint.w);
+    return inkShareIntoPaint(paint, p, stain, saturate(INK_INTO_PAINT * dt) * cov * cov);
 }
 
 // Coarse cell: the fine pass's reduction plus the static paper mean.
@@ -2374,26 +2443,22 @@ struct OilBakeOut {
 // `film`: the dye still suspended in wet ink there. It stays where it is,
 // and a light ink's body with it, in proportion: dye left without its body
 // would be a deep ink's, and darken the paint it goes into.
-SPL_INLINE OilBakeOut oilBake(float4 base, float3 oilC, float4 inkStain, float3 film, float g, float3 lead)
+SPL_INLINE OilBakeOut oilBake(float4 base, float4 oil, float4 inkStain, float3 film, float g, float3 lead)
 {
     float3 inkDens = max(inkStain.xyz, float3(0.0f));
-    float3 wet = max(film, float3(0.0f));
-    float3 all = inkDens + wet;
-    float3 t = exp(-inkDens);
-    OilBakeOut o;
-    float sum = all.x + all.y + all.z;
+    float3 all = inkDens + max(film, float3(0.0f));
     float body = max(inkStain.w, 0.0f);
-    o.body = sum > 1e-5f ? body * (wet.x + wet.y + wet.z) / sum : 0.0f;
-    float laid = body - o.body;
+    float sum = all.x + all.y + all.z;
+    float settled = sum > 1e-5f ? (inkDens.x + inkDens.y + inkDens.z) / sum : 1.0f;
+    float laid = body * settled;
+    OilBakeOut o;
+    o.body = body - laid;
     float cg = graphiteCoverage(g);
     float3 lc = leadColor(lead);
     float bc = inkBodyCover(laid);
-    float4 full = inkFull(all, body);
-    float ratio = body > 0.0f ? laid / body : 0.0f;
-    float3 own = all * ratio;   // the dye that is the laid body's
-    float3 under = inkOver(base.xyz, inkDens, own, laid, 1.0f - base.w, full);
-    o.base = f4(lerp(under, lc, cg), base.w * luminance(t) * (1.0f - bc) * (1.0f - cg));
-    o.oil = lerp(inkOver(oilC, inkDens, own, laid, 1.0f, full), lc, cg);
+    float3 under = inkOver(base.xyz, inkDens, all * settled, laid, 1.0f - base.w, inkFull(all, body));
+    o.base = f4(lerp(under, lc, cg), base.w * luminance(exp(-inkDens)) * (1.0f - bc) * (1.0f - cg));
+    o.oil = lerp(inkMixPaint(oil.xyz, oil.w, inkPigment(all, body), settled), lc, cg);
     return o;
 }
 
@@ -2463,6 +2528,168 @@ SPL_INLINE OilSide oilRefill(OilSide brush, float3 loadColor, float reservoir, f
     o.c = kmMix(brush.c, brush.v, loadColor, add);
     o.v = min(brush.v + add, target * 1.25f);
     return o;
+}
+
+// ---------------------------------------------------------------------------
+// An ink brush in wet paint
+//
+// Its soft wet hairs do to paint what an oil brush with no paint of its own
+// does: they plough the top of it, carry it along and leave it behind them,
+// in streaks. That is worked in steps as close as the oil brush's dabs
+// (INK_PAINT_STEP, StrokeEngine.paintSteps), several to each of the ink
+// brush's own, and the hairs bear less and less towards the edge of the
+// brush, so no dab leaves its outline.
+// ---------------------------------------------------------------------------
+
+SPL_CONSTANT float INK_PAINT_STEP = 0.09f;   // brush radii between steps
+SPL_CONSTANT float INK_PAINT_PICK = 0.20f;   // paint lifted per step
+SPL_CONSTANT float INK_PAINT_GIVE = 0.07f;   // paint it holds left behind per step
+SPL_CONSTANT float INK_PAINT_HOLD = 0.9f;    // paint the hairs hold
+SPL_CONSTANT float INK_PAINT_CLING = 0.20f;  // films about this thin come away with difficulty
+SPL_CONSTANT float INK_PAINT_TURN = 0.06f;   // paint a full brush still trades for the paint under it, per step
+SPL_CONSTANT float INK_PAINT_WORK = 0.08f;   // wet ink the hairs work into the paint, per step
+
+struct PaintTouch {
+    float k;      // how firmly the hairs bear on paint here (0..1)
+    float hold;   // paint they can hold here: a round brush holds less towards its sides
+};
+
+SPL_INLINE PaintTouch inkPaintContact(float2 x, CarnetDab d, CarnetToolParams T, CarnetSurfaceParams S)
+{
+    float p = saturate(d.pressure);
+    float r = max(T.radius * (0.07f + 0.93f * p * (0.75f + 0.25f * p)), 0.8f);
+    float2 nib = inkNibCoords(x, d, T, S.resScale, r);
+    float q = nib.x * nib.x + nib.y * nib.y;
+    PaintTouch o;
+    o.k = 0.0f;
+    o.hold = 0.0f;
+    if (q >= 1.0f) return o;
+    float bear = smoothstep(0.0f, 0.75f, 1.0f - q);
+    float size = r / max(S.resScale, 0.05f);
+    float hairs = inkHairs(clamp(nib.y, -1.0f, 1.0f), d.seed, size, d.travel / max(r, 1.0f));
+    float lines = mix(1.0f, 0.25f + 1.15f * smoothstep(0.25f, 0.70f, hairs), 0.45f + 0.45f * saturate(T.presence));
+    // A brush standing still works the paint a little; it is the stroke
+    // that moves it.
+    float travel = saturate(d.ds / (INK_PAINT_STEP * r));
+    o.k = bear * lines * (0.45f + 0.55f * p) * (0.15f + 0.85f * travel);
+    o.hold = INK_PAINT_HOLD * (1.0f - nib.y * nib.y) * lines;
+    return o;
+}
+
+struct PaintFlux {
+    float up;     // canvas -> brush
+    float down;   // brush -> canvas
+};
+
+SPL_INLINE PaintFlux inkPaintFlux(PaintTouch t, float canvasV, float brushV)
+{
+    PaintFlux f;
+    float room = saturate(1.0f - brushV / max(t.hold, 0.02f));
+    // The last of a film clings to what it covers.
+    float cling = canvasV / (canvasV + INK_PAINT_CLING);
+    float turn = saturate(t.k * INK_PAINT_TURN) * min(canvasV, brushV);
+    f.up = saturate(t.k * INK_PAINT_PICK * room) * cling * canvasV + turn;
+    f.down = saturate(t.k * INK_PAINT_GIVE) * brushV + turn;
+    return f;
+}
+
+SPL_INLINE OilSide inkPaintCanvas(PaintTouch t, OilSide canvas, OilSide brush)
+{
+    PaintFlux f = inkPaintFlux(t, canvas.v, brush.v);
+    OilSide o;
+    o.v = min(canvas.v - f.up + f.down, OIL_VMAX);
+    o.c = kmMix(canvas.c, canvas.v - f.up, brush.c, f.down);
+    return o;
+}
+
+SPL_INLINE OilSide inkPaintBrush(PaintTouch t, OilSide canvas, OilSide brush)
+{
+    PaintFlux f = inkPaintFlux(t, canvas.v, brush.v);
+    OilSide o;
+    o.v = brush.v - f.down + f.up;
+    o.c = kmMix(brush.c, brush.v - f.down, canvas.c, f.up);
+    return o;
+}
+
+// ---------------------------------------------------------------------------
+// Paint settling
+//
+// Ink's water thins the wet paint it stands on. While it stands there the
+// paint flows: ridges and steps level, fine ones first, and the colours in
+// it work into each other. It stops as the ink dries. Thin paint drags on
+// what is under it and hardly moves, so a dry brushed edge stays as it is
+// and nothing spreads over the paper.
+// ---------------------------------------------------------------------------
+
+SPL_CONSTANT float PAINT_LEVEL = 5.0f;    // levelling, reference px^2 / s
+SPL_CONSTANT float PAINT_BLEND = 2.0f;    // colour trading places, reference px^2 / s
+SPL_CONSTANT float PAINT_PINNED = 0.004f; // paint thinner than this takes none in
+
+// How freely the paint flows, from the water about it: the mean of four
+// samples of the coarse water PAINT_SOAK reference pixels away. Water
+// loosens paint a little past its own edge, so where it ends the paint
+// slopes and does not crack.
+SPL_CONSTANT float PAINT_SOAK = 5.0f;
+SPL_INLINE float paintFluid(float water) { return smoothstep(INK_HMIN, 0.20f, water); }
+
+struct PaintCell {
+    float4 oil;     // colour, volume
+    float fluid;
+    float dt;       // seconds this cell advances, 0 = wall
+};
+
+struct PaintFace {
+    float flow;     // paint a -> b
+    float trade;    // paint of each that changes places
+};
+
+SPL_INLINE PaintFace paintFace(PaintCell a, PaintCell b, CarnetSurfaceParams S)
+{
+    PaintFace f;
+    f.flow = 0.0f;
+    f.trade = 0.0f;
+    // A tile stepped often beside one stepped seldom: what crosses between
+    // them waits for the seldom one, and then makes up the time (or the
+    // border would level more slowly and show as a crease).
+    float dt = min(a.dt, b.dt) > 0.0f ? max(a.dt, b.dt) : 0.0f;
+    float least = min(a.oil.w, b.oil.w);
+    float run = min(a.fluid, b.fluid) * dt * sq(S.resScale);
+    if (run <= 0.0f || least < PAINT_PINNED) return f;
+    // Films level as the cube of their depth.
+    float body = saturate(least * 2.5f);
+    body = body * body * body;
+    f.flow = min(PAINT_LEVEL * run, 0.18f) * body * (a.oil.w - b.oil.w);
+    f.trade = min(PAINT_BLEND * run, 0.06f) * least;
+    return f;
+}
+
+SPL_INLINE OilSide paintTakes(OilSide me, float4 from, float volume)
+{
+    if (volume <= 1e-6f) return me;
+    float3 d = abs(from.xyz - me.c);
+    OilSide o;
+    o.v = me.v + volume;
+    o.c = max(d.x, max(d.y, d.z)) < 0.004f ? lerp(me.c, from.xyz, volume / max(o.v, 1e-6f))
+                                            : kmMix(me.c, me.v, from.xyz, volume);
+    return o;
+}
+
+SPL_INLINE float4 paintSettle(PaintCell me, PaintCell l, PaintCell r, PaintCell u, PaintCell d, CarnetSurfaceParams S)
+{
+    if (me.oil.w < PAINT_PINNED || me.fluid <= 0.0f || me.dt <= 0.0f) return me.oil;
+    PaintCell n[4] = { l, r, u, d };
+    float in[4];
+    OilSide o;
+    o.c = me.oil.xyz;
+    o.v = me.oil.w;
+    for (int i = 0; i < 4; ++i) {
+        PaintFace f = paintFace(me, n[i], S);
+        o.v -= max(f.flow, 0.0f) + f.trade;
+        in[i] = max(-f.flow, 0.0f) + f.trade;
+    }
+    o.v = max(o.v, 0.0f);
+    for (int i = 0; i < 4; ++i) o = paintTakes(o, n[i].oil, in[i]);
+    return f4(o.c, o.v);
 }
 
 // ---------------------------------------------------------------------------
@@ -2999,7 +3226,7 @@ SPL_INLINE SpongeOut spongeWork(SpongeTouch t, CarnetDab d, CarnetToolParams T, 
     if (c.oil.w > 0.0f || h.paint.w > 0.0f) {
         SpongePaint f = spongePaintFlux(t, d, R, paperH, c.oil.w, h.paint.w);
         if (f.up + f.down > 2e-4f) {
-            OilBakeOut bk = oilBake(c.base, c.oil.xyz, o.cell.stain, o.cell.ink.xyz, o.cell.surf.x, o.cell.lead.xyz);
+            OilBakeOut bk = oilBake(c.base, c.oil, o.cell.stain, o.cell.ink.xyz, o.cell.surf.x, o.cell.lead.xyz);
             OilSide canvas;
             canvas.c = bk.oil;
             canvas.v = c.oil.w;
@@ -3013,8 +3240,9 @@ SPL_INLINE SpongeOut spongeWork(SpongeTouch t, CarnetDab d, CarnetToolParams T, 
                 float3 wet = o.cell.ink.xyz;
                 float4 left = f4(0.0f, 0.0f, 0.0f, bk.body);
                 if (n.v > 0.0f && share > 0.0f && wet.x + wet.y + wet.z > 0.0f) {
-                    InkIntoPaint ip = inkShareIntoPaint(n.c, n.v, wet, left, share);
-                    n.c = ip.paint;
+                    InkIntoPaint ip = inkShareIntoPaint(f4(n.c, n.v), wet, left, share);
+                    n.c = ip.paint.xyz;
+                    n.v = ip.paint.w;
                     left = ip.stain;
                     o.cell.ink = o.cell.ink * (1.0f - share);
                 }
@@ -3121,6 +3349,12 @@ SPL_INLINE float waterSurfaceAt(float4 paper, float4 surf, float4 oil, float4 in
 SPL_INLINE float paintCoverAt(float4 surf, float4 oil)
 {
     return saturate((oil.w + surf.z) * 4.0f);
+}
+
+// The height an ink brush feels: paint fills the grain of the paper.
+SPL_INLINE float inkGrainHeight(float paperH, float4 surf, float4 oil)
+{
+    return mix(paperH, 0.5f, paintCoverAt(surf, oil));
 }
 
 // ---------------------------------------------------------------------------
@@ -3760,15 +3994,21 @@ SPL_INLINE float4 composite(CompositeIn c, CarnetSurfaceParams S, float3 L)
     float3 susp = c.susp;
     float body = c.body;
     // Pigment still in suspension reads darker than when dry ("dry shift").
-    // Light ink covers what it lies on (white ink on dark paper). Ink over
-    // the base and over the wet paint, each as oilBake folds it in.
+    // Light ink covers what it lies on (white ink on dark paper). Ink lies
+    // over the base; on wet paint it is shown mixed in, which is where it
+    // is going (as oilBake folds it in, so nothing jumps when it gets there).
     float3 dens = c.stain + susp * 1.25f;
     float3 all = c.stain + susp;
     float bc = inkBodyCover(body);
     float coat = 1.0f - c.base.w;
-    float4 full = cov > 0.0f || coat > 0.0f ? inkFull(all, max(body, 0.0f)) : float4(0.0f);
+    float4 full = coat > 0.0f ? inkFull(all, max(body, 0.0f)) : float4(0.0f);
     col = inkOver(col, dens, all, body, coat, full);
-    if (cov > 0.0f) col = lerp(col, inkOver(c.oilC, dens, all, body, 1.0f, full), cov);
+    if (cov > 0.0f) {
+        float3 mixed = c.oilC;
+        if (all.x + all.y + all.z + body > 0.0f)
+            mixed = inkMixPaint(c.oilC, c.oilV, inkPigment(all, max(body, 0.0f)), 1.0f);
+        col = lerp(col, mixed, cov);
+    }
     // Damp paper and wet ink look deeper.
     col *= 1.0f - 0.10f * c.moist * (1.0f - cov) - 0.06f * wetness;
     float cg = graphiteCoverage(c.graphite);
@@ -3905,7 +4145,7 @@ SPL_INLINE float4 pieceLookDry(Piece p)
 // longer lie over it as layers of their own.
 SPL_INLINE float3 pieceOilFolded(Piece p)
 {
-    float3 c = inkOver(pieceOilColor(p), p.stain.xyz, p.stain.xyz, p.stain.w, 1.0f, inkFull(p.stain.xyz, max(p.stain.w, 0.0f)));
+    float3 c = inkMixPaint(pieceOilColor(p), p.oil.w, inkPigment(p.stain.xyz, max(p.stain.w, 0.0f)), 1.0f);
     return lerp(c, leadColor(p.lead.xyz), graphiteCoverage(p.surf.x));
 }
 

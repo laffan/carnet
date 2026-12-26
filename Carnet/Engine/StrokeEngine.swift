@@ -621,6 +621,24 @@ public final class StrokeEngine {
 
     // MARK: - Spacing
 
+    /// An ink brush's dab in wet paint, as the steps the brush works it in:
+    /// as close as the oil brush's dabs, the last at the dab itself, so the
+    /// smear shows no dabs. Matches INK_PAINT_STEP in CarnetCore.h and
+    /// Engine::inkBrushDab in the harness.
+    public static func paintSteps(_ dab: Dab, radius: Float) -> [Dab] {
+        let p = min(max(dab.pressure, 0), 1)
+        let r = max(radius * (0.07 + 0.93 * p * (0.75 + 0.25 * p)), 0.8)
+        let n = min(max(Int((dab.ds / (0.09 * r) - 0.01).rounded(.up)), 1), 6)
+        return (1...n).map { i in
+            var d = dab
+            let back = dab.ds * (1 - Float(i) / Float(n))
+            d.pos -= dab.dir * back
+            d.travel -= back
+            d.ds = dab.ds / Float(n)
+            return d
+        }
+    }
+
     /// Distance between dabs for the current tool at a given pressure.
     public func spacing(for pressure: Float) -> Float {
         let R = config.radius

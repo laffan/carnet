@@ -358,7 +358,7 @@ void Engine::inkDeposit(const std::vector<CarnetDab>& dabs, double now)
                 if (left.w < w4.w) ink.write(store16(left, xx, y, 0), xx, y);
                 continue;
             }
-            float paperH = paper.read(xx, y).x;
+            float paperH = inkGrainHeight(paper.read(xx, y).x, surf.read(xx, y), oil.read(xx, y));
             float water = w4.w;
             float addedPigment = 0.0f, pressed = 0.0f;
             for (const CarnetDab& d : dabs) {
@@ -495,11 +495,12 @@ void Engine::inkFine(const std::vector<int>& tiles, std::vector<uint8_t>& flags)
                 bool dissolved = false;   // light ink left the stain for the paint
                 if (ol.w > 0.0f && o.h > 0.0f) {
                     if (h <= 0.0f) st = stain.read(x, y);
-                    InkIntoPaint ip = inkIntoPaint(ol.xyz, ol.w, o.p, st, me.dt);
-                    o.p = ip.p;
                     dissolved = st.w > 0.0f;
+                    st.w = inkBodyLeft(st.w, me.p, pig, st.xyz, me.paint);
+                    InkIntoPaint ip = inkIntoPaint(ol, o.p, st, me.dt);
+                    o.p = ip.p;
                     st = ip.stain;
-                    oil.write(f4(ip.paint, ol.w), x, y);
+                    oil.write(store16(ip.paint, x, y, 17), x, y);
                 }
                 inkNext.write(store16(f4(o.p, o.h), x, y, 0), x, y);
                 if (dissolved || o.stainAdd.x != 0.0f || o.stainAdd.y != 0.0f || o.stainAdd.z != 0.0f) {
@@ -537,7 +538,49 @@ void Engine::inkFine(const std::vector<int>& tiles, std::vector<uint8_t>& flags)
             for (int x = ox; x < std::min(ox + CARNET_TILE_SIZE, W); ++x)
                 ink.write(inkNext.read(x, y), x, y);
     }
+    paintSettleTiles(tiles, flags);
     fineTileSteps += long(tiles.size());
+}
+
+// k_paintSettle, k_paintCopy
+void Engine::paintSettleTiles(const std::vector<int>& tiles, std::vector<uint8_t>& flags)
+{
+    const int soak = std::max(int(PAINT_SOAK * U.surface.resScale + 0.5f), 1);
+    auto waterAbout = [&](int x, int y) {
+        return 0.25f * (coarseAt(cWater, x - soak, y, CW, CH).x + coarseAt(cWater, x + soak, y, CW, CH).x
+                      + coarseAt(cWater, x, y - soak, CW, CH).x + coarseAt(cWater, x, y + soak, CW, CH).x);
+    };
+    auto cell = [&](int x, int y) {
+        PaintCell c;
+        int cx = clamp(x, 0, W - 1), cy = clamp(y, 0, H - 1);
+        c.oil = oil.read(cx, cy);
+        c.dt = inside(x, y) ? tileDt[size_t(tileOf(cx, cy))] : 0.0f;
+        c.fluid = c.oil.w > 0.0f ? paintFluid(waterAbout(x, y)) : 0.0f;
+        return c;
+    };
+    std::vector<uint8_t> moved(tiles.size(), 0);
+    #pragma omp parallel for schedule(dynamic, 4)
+    for (size_t ti = 0; ti < tiles.size(); ++ti) {
+        int ox = (tiles[ti] % TX) * CARNET_TILE_SIZE, oy = (tiles[ti] / TX) * CARNET_TILE_SIZE;
+        for (int y = oy; y < std::min(oy + CARNET_TILE_SIZE, H); ++y)
+            for (int x = ox; x < std::min(ox + CARNET_TILE_SIZE, W); ++x) {
+                PaintCell me = cell(x, y);
+                float4 o = me.oil;
+                if (o.w > 0.0f && me.fluid > 0.0f) {
+                    o = paintSettle(me, cell(x - 1, y), cell(x + 1, y), cell(x, y - 1), cell(x, y + 1), U.surface);
+                    o = store16(o, x, y, 23);
+                    moved[ti] = 1;
+                }
+                inkNext.write(o, x, y);
+            }
+    }
+    for (size_t ti = 0; ti < tiles.size(); ++ti) {
+        if (!moved[ti]) continue;
+        flags[ti] |= CARNET_TILE_CHANGED;
+        int ox = (tiles[ti] % TX) * CARNET_TILE_SIZE, oy = (tiles[ti] / TX) * CARNET_TILE_SIZE;
+        for (int y = oy; y < std::min(oy + CARNET_TILE_SIZE, H); ++y)
+            for (int x = ox; x < std::min(ox + CARNET_TILE_SIZE, W); ++x) oil.write(inkNext.read(x, y), x, y);
+    }
 }
 
 void Engine::inkCoarse(const std::vector<int>& tiles, const std::vector<bool>& fineRan, std::vector<uint8_t>& flags)
@@ -877,7 +920,7 @@ void Engine::brushDab(const CarnetDab& dab, int mode, double now)
 {
     ++frameSeed;
     U.dab = dab;
-    const bool oilMode = mode == CARNET_EXCHANGE_OIL;
+    const bool oilMode = mode == CARNET_EXCHANGE_OIL, inkMode = mode == CARNET_EXCHANGE_INK;
     const float R = U.tool.radius;
     const float pr = saturate(dab.pressure);
 
@@ -897,22 +940,25 @@ void Engine::brushDab(const CarnetDab& dab, int mode, double now)
                 float4 sf = surf.read(p.x, p.y);
                 float4 ol = oil.read(p.x, p.y);
                 float k = oilMode ? oilContact(uv, dab, U.tool, pa.x, ol.w + sf.z, brush.v, U.surface)
-                                  : inkBrushContact(x, dab, U.tool, U.surface);
-                float body = oilMode ? 0.0f : inkBrushBody(x, dab, U.tool, U.surface);
-                if (max(k, body) > 0.002f) {
-                    if (k > 0.002f && (oilMode || ol.w > 0.0f || brush.v > 0.0f)) {
-                        OilBakeOut bk = oilBake(base.read(p.x, p.y), ol.xyz, stain.read(p.x, p.y), ink.read(p.x, p.y).xyz, 0.0f, float3(0.0f));
+                        : inkMode ? inkBrushContact(x, dab, U.tool, U.surface) : 0.0f;
+                float body = inkMode ? inkBrushBody(x, dab, U.tool, U.surface) : 0.0f;
+                PaintTouch touch{0.0f, 0.0f};
+                if (!oilMode && (ol.w > 0.0f || brush.v > 0.0f)) touch = inkPaintContact(x, dab, U.tool, U.surface);
+                float kp = oilMode ? k : touch.k;
+                if (max(max(k, body), kp) > 0.002f) {
+                    if (kp > 0.002f) {
+                        OilBakeOut bk = oilBake(base.read(p.x, p.y), ol, stain.read(p.x, p.y), ink.read(p.x, p.y).xyz, 0.0f, float3(0.0f));
                         OilSide canvas = oilCanvasForPickup(bk.oil, ol.w, sf.x, lead.read(p.x, p.y).xyz);
-                        brush = oilBrushExchange(k, q, pr, canvas, brush);
+                        brush = oilMode ? oilBrushExchange(kp, q, pr, canvas, brush) : inkPaintBrush(touch, canvas, brush);
                     }
                     if (oilMode) {
                         carried = brushInkExchange(k, ink.read(p.x, p.y), carried).brush;
                         if (brush.v > 0.0f) {
                             float share = saturate(k * 0.12f);
-                            brush.c = inkTint(brush.c, brush.v, carried.xyz * share, inkFull(carried.xyz, -1.0f));
+                            brush.c = inkMixPaint(brush.c, brush.v, inkPigment(carried.xyz, -1.0f), share);
                             carried = f4(carried.xyz * (1.0f - share), carried.w);
                         }
-                    } else {
+                    } else if (inkMode) {
                         // As k_oilBrush: soluble pencil dissolves into the film the brush works.
                         float4 here = ink.read(p.x, p.y);
                         float work = 1.0f;
@@ -930,7 +976,7 @@ void Engine::brushDab(const CarnetDab& dab, int mode, double now)
             if (oilMode) {
                 float bristle = oilBristles(uv, U.tool.bristles, dab.seed, 1.0f, dab.travel / max(U.tool.radius, 1.0f));
                 brush = oilRefill(brush, U.tool.color.xyz, dab.reservoir, bristle);
-            } else {
+            } else if (inkMode) {
                 carried = inkBrushFlush(carried, U.tool, dab.reservoir);
             }
             brushB.write(f4(brush.c, brush.v), gx, gy);
@@ -954,15 +1000,18 @@ void Engine::brushDab(const CarnetDab& dab, int mode, double now)
             float4 sf = surf.read(xx, y);
             float4 ol = oil.read(xx, y);
             float k = oilMode ? oilContact(uv, dab, U.tool, pa.x, ol.w + sf.z, brush.v, U.surface)
-                              : inkBrushContact(x, dab, U.tool, U.surface);
-            float body = oilMode ? 0.0f : inkBrushBody(x, dab, U.tool, U.surface);
-            if (max(k, body) <= 0.002f) continue;
+                    : inkMode ? inkBrushContact(x, dab, U.tool, U.surface) : 0.0f;
+            float body = inkMode ? inkBrushBody(x, dab, U.tool, U.surface) : 0.0f;
+            PaintTouch touch{0.0f, 0.0f};
+            if (!oilMode && (ol.w > 0.0f || brush.v > 0.0f)) touch = inkPaintContact(x, dab, U.tool, U.surface);
+            float kp = oilMode ? k : touch.k;
+            if (max(max(k, body), kp) <= 0.002f) continue;
             float2 q = uv / oilFootprint(pr);
             float4 wet = ink.read(xx, y);
             float4 st = stain.read(xx, y);
             float4 ld = lead.read(xx, y);
             if (wet.w > 0.0f) touchedWet = true;
-            if (!oilMode) {
+            if (inkMode) {
                 // As k_oilCanvas: soluble pencil under the brush dissolves at once.
                 float work = 1.0f;
                 if (sf.x > 0.0f) {
@@ -984,16 +1033,16 @@ void Engine::brushDab(const CarnetDab& dab, int mode, double now)
                     wet = f4(wet.xyz + lifted, wet.w);
                 }
                 wet = inkBrushWork(k * work, body * work, wet, sampleBrushInk(brushInkA, uv), U.tool).canvas;
-                if ((ol.w <= 0.0f && brush.v <= 0.0f) || k <= 0.002f) {
+                if (kp <= 0.002f) {
                     if (lift) stain.write(store16(st, xx, y, 7), xx, y);
                     ink.write(store16(wet, xx, y, 0), xx, y);
                     continue;
                 }
             }
-            OilBakeOut bk = oilBake(base.read(xx, y), ol.xyz, st, wet.xyz, sf.x, ld.xyz);
+            OilBakeOut bk = oilBake(base.read(xx, y), ol, st, wet.xyz, sf.x, ld.xyz);
             OilSide canvas; canvas.c = bk.oil; canvas.v = ol.w;
             float before = canvas.v;
-            canvas = oilCanvasExchange(k, q, pr, canvas, brush);
+            canvas = oilMode ? oilCanvasExchange(kp, q, pr, canvas, brush) : inkPaintCanvas(touch, canvas, brush);
             float4 left = f4(0.0f, 0.0f, 0.0f, bk.body);
             if (oilMode) {
                 float dye = wet.x + wet.y + wet.z;
@@ -1002,11 +1051,12 @@ void Engine::brushDab(const CarnetDab& dab, int mode, double now)
             }
             float laid = max(canvas.v - before, 0.0f);
             if (canvas.v > 0.0f && wet.x + wet.y + wet.z > 0.0f) {
-                float share = saturate(laid * 3.0f);
-                InkIntoPaint ip = inkShareIntoPaint(canvas.c, canvas.v, wet.xyz, left, share);
-                canvas.c = ip.paint;
+                float share = oilMode ? saturate(laid * 3.0f) : saturate(kp * INK_PAINT_WORK) * sq(oilCoverage(canvas.v));
+                InkIntoPaint ip = inkShareIntoPaint(f4(canvas.c, canvas.v), wet.xyz, left, share);
+                canvas.c = ip.paint.xyz;
+                canvas.v = ip.paint.w;
                 left = ip.stain;
-                wet = wet * (1.0f - share);
+                wet = f4(ip.p, oilMode ? wet.w * (1.0f - share) : wet.w);
             }
             float relief = oilMode ? oilReliefMix(sf.w, oilReliefOf(U.tool.paintDensity), laid, canvas.v + sf.z)
                                    : sf.w;
@@ -1026,6 +1076,22 @@ void Engine::brushDab(const CarnetDab& dab, int mode, double now)
         for (int ty = r.y0 / CARNET_TILE_SIZE; ty <= (r.y1 - 1) / CARNET_TILE_SIZE; ++ty)
             for (int tx = r.x0 / CARNET_TILE_SIZE; tx <= (r.x1 - 1) / CARNET_TILE_SIZE; ++tx)
                 markFresh(ty * TX + tx, now);
+}
+
+// StrokeEngine.paintSteps
+void Engine::inkBrushDab(const CarnetDab& dab, double now, bool nearPaint)
+{
+    float p = saturate(dab.pressure);
+    float r = std::max(U.tool.radius * (0.07f + 0.93f * p * (0.75f + 0.25f * p)), 0.8f);
+    int steps = nearPaint ? std::clamp(int(std::ceil(dab.ds / (INK_PAINT_STEP * r) - 0.01f)), 1, 6) : 1;
+    for (int i = 1; i <= steps; ++i) {
+        CarnetDab d = dab;
+        float back = dab.ds * (1.0f - float(i) / float(steps));
+        d.pos = dab.pos - dab.dir * back;
+        d.travel = dab.travel - back;
+        d.ds = dab.ds / float(steps);
+        brushDab(d, i < steps ? CARNET_EXCHANGE_PAINT : CARNET_EXCHANGE_INK, now);
+    }
 }
 
 // ---------------------------------------------------------------------------

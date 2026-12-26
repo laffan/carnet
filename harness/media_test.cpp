@@ -988,7 +988,7 @@ InkOnPaint inkOnPaint(float4 paint, float4 ink, bool dried, bool inkFirst)
             d.dt = 1.0f / 120;
             if (y == 8) e.oilBrushLoad(d, .75f, CARNET_EXCHANGE_INK);
             e.inkDeposit({d}, now);
-            if (!inkFirst && y > 20) e.brushDab(d, CARNET_EXCHANGE_INK, now);
+            if (!inkFirst && y > 20) e.inkBrushDab(d, now, true);
             if (int(y) % 4 == 0) run(1);
         }
     };
@@ -1043,7 +1043,11 @@ void inkOnOwnColour()
                     colours[i / 3].name, ways[i % 3], r.crossed[0], r.crossed[1], r.crossed[2],
                     r.bare[0], r.bare[1], r.bare[2], r.darkest);
         check(off < 6, "ink on paint of its own colour does not darken it");
-        check(r.darkest > luma(r.bare) - 6, "nor where the paint is dragged out thin");
+        // Wet paint has a sheen that makes a coat paler than its pigment; the
+        // thin paint past the coat's edge has less of it.
+        const float3 own3 = carnet::linearToSrgb(carnet::f3(colours[i / 3].c.x, colours[i / 3].c.y, colours[i / 3].c.z)) * 255.0f;
+        const double pigment[3] = {own3.x, own3.y, own3.z};
+        check(r.darkest > std::min(luma(r.bare), luma(pigment)) - 6, "nor where the paint is dragged out thin");
     }
     for (size_t i = 0; i < dark.size(); ++i) {
         InkOnPaint r = dark[i].get();
@@ -1057,6 +1061,133 @@ void inkOnOwnColour()
                 onPaper.crossed[0], onPaper.crossed[1], onPaper.crossed[2]);
     double tint = luma(onPaint.bare) - luma(onPaint.crossed), wash = luma(onPaper.bare) - luma(onPaper.crossed);
     check(tint > wash * .6 && tint < wash * 1.6, "a deep ink tints white paint about as much as white paper");
+}
+
+// An ink brush drawn through a bar of wet red paint, its dabs as far apart
+// as the app's: it works the paint (the bar's edge gives way, paint is
+// carried on and left without a mark per dab), the ink's pigment mixes with
+// the paint's, and what stays wet settles without making or losing paint.
+struct InkThroughPaint {
+    double ridge[2];      // steepest step of the paint across the bar's far edge: in the ink's path, beside it
+    double carried;       // paint a radius past the edge, against the bar's own
+    double ripple;        // how much the carried paint varies from row to row at the dabs' pitch, of its mean
+    double settled;       // paint after drying, of the paint when the stroke ended
+    double colour[3], paint[3];   // sRGB where they cross, and of the paint alone
+};
+
+InkThroughPaint inkThroughPaint(float4 ink, float load)
+{
+    const float r = 20;
+    Engine e;
+    e.init(120, 160, CARNET_SURFACE_FLAT, 264.0f / 25.4f);
+    e.U.tool.kind = CARNET_TOOL_OIL;
+    e.U.tool.radius = 24;
+    e.U.tool.load = 1;
+    e.U.tool.bristles = 30;
+    e.U.tool.color = carnet::f4(carnet::srgbToLinear(carnet::f3(168, 36, 22) / 255.0f), 1.0f);
+    for (float x = 20; x <= 100; x += 2) {
+        auto d = contact(x, 50, .85f);
+        d.ds = 2;
+        d.dt = 1.0f / 120;
+        if (x == 20) e.oilBrushLoad(d, 1);
+        e.oilDab(d, 0);
+    }
+    e.U.tool.kind = CARNET_TOOL_INK;
+    e.U.tool.radius = r;
+    e.U.tool.load = load;
+    e.U.tool.water = .6f;
+    e.U.tool.presence = .6f;
+    e.U.tool.color = ink;
+    const float p = .85f, wide = r * (.07f + .93f * p * (.75f + .25f * p)), step = .34f * wide;
+    double now = 0;
+    for (float y = 14; y <= 140; y += step) {
+        auto d = contact(60, y, p);
+        d.dir = {0, 1};
+        d.azimuth = {1, 0};
+        d.ds = step;
+        d.dt = step / 600;
+        d.speed = 600;
+        d.travel = y - 14;
+        if (y == 14) e.oilBrushLoad(d, load, CARNET_EXCHANGE_INK);
+        e.inkDeposit({d}, now);
+        e.inkBrushDab(d, now, true);
+        e.inkSimStep(d.dt);
+        now += d.dt;
+    }
+    InkThroughPaint o{};
+    auto volume = [&] {
+        double v = 0;
+        for (const float4& t : e.oil.d) v += t.w;
+        return v;
+    };
+    auto row = [&](int y) {
+        double v = 0;
+        for (int x = 56; x < 64; ++x) v += e.oil.read(x, y).w / 8;
+        return v;
+    };
+    // Ripple of the fresh smear, before anything has settled: each row
+    // against the mean over one pitch around it.
+    int pitch = int(step + .5f);
+    double off = 0, mean = 0;
+    for (int y = 90; y < 118; ++y) {
+        double around = 0;
+        for (int k = -pitch / 2; k < pitch - pitch / 2; ++k) around += row(y + k) / pitch;
+        off += (row(y) - around) * (row(y) - around) / 28;
+        mean += around / 28;
+    }
+    o.ripple = std::sqrt(off) / std::max(mean, 1e-6);
+    double wet = volume();
+    for (int i = 0; i < 40 && e.inkActive(); ++i) for (int k = 0; k < 30; ++k) e.inkSimStep(1.0f / 60);
+    o.settled = volume() / wet;
+    for (int side = 0; side < 2; ++side) {
+        int x0 = side == 0 ? 56 : 90;
+        for (int y = 60; y < 84; ++y) {
+            double drop = 0;
+            for (int x = x0; x < x0 + 8; ++x) drop += (e.oil.read(x, y - 1).w - e.oil.read(x, y + 1).w) / 16;
+            o.ridge[side] = std::max(o.ridge[side], drop);
+        }
+    }
+    o.carried = row(90) / std::max(row(50), 1e-6);
+    std::vector<uint8_t> image;
+    e.composite(image);
+    for (int y = 46; y < 54; ++y) for (int x = 0; x < 8; ++x) for (int c = 0; c < 3; ++c) {
+        o.colour[c] += image[size_t(y * e.W + 56 + x) * 3 + size_t(c)] / 64.0;
+        o.paint[c] += image[size_t(y * e.W + 94 + x) * 3 + size_t(c)] / 64.0;
+    }
+    return o;
+}
+
+void inkBrushInPaint()
+{
+    auto srgb = [](float r, float g, float b) {
+        return carnet::f4(carnet::srgbToLinear(carnet::f3(r, g, b) / 255.0f), 1.0f);
+    };
+    struct { const char* name; float4 c; float load; } inks[] = {
+        {"water", srgb(255, 255, 255), 0}, {"red", srgb(168, 36, 22), .75f},
+        {"green", srgb(0, 150, 40), .75f}, {"yellow", srgb(255, 255, 0), .75f}};
+    std::future<InkThroughPaint> runs[4];
+    for (int i = 0; i < 4; ++i) runs[i] = std::async(std::launch::async, inkThroughPaint, inks[i].c, inks[i].load);
+    InkThroughPaint r[4];
+    for (int i = 0; i < 4; ++i) {
+        r[i] = runs[i].get();
+        std::printf("%s through wet red paint: its edge drops %.3f a px (%.3f beside), %.0f%% carried a radius on, "
+                    "ripple %.1f%%, %.1f%% left when dry; %.0f %.0f %.0f where they cross (paint %.0f %.0f %.0f)\n",
+                    inks[i].name, r[i].ridge[0], r[i].ridge[1], r[i].carried * 100, r[i].ripple * 100, r[i].settled * 100,
+                    r[i].colour[0], r[i].colour[1], r[i].colour[2], r[i].paint[0], r[i].paint[1], r[i].paint[2]);
+        check(r[i].ridge[0] < r[i].ridge[1] * .2, "an ink brush smears the edge of wet paint it crosses");
+        check(r[i].carried > .05, "and carries paint on with it");
+        check(r[i].ripple < .02, "the smear shows no mark of each dab");
+    }
+    check(std::abs(r[0].settled - 1) < .01, "paint settling under water is neither made nor lost");
+    const double* red = r[1].colour;
+    const double* green = r[2].colour;
+    const double* yellow = r[3].colour;
+    // Against the paint crossed with plain water: as wet, and as level.
+    const double* water = r[0].colour;
+    check(std::abs(red[0] - water[0]) + std::abs(red[1] - water[1]) + std::abs(red[2] - water[2]) < 8,
+          "red ink worked into the same red leaves it that red");
+    check(green[0] > 55 && green[1] > 55 && green[1] < 130, "green ink in red paint makes a brown green, not black");
+    check(yellow[0] > 185 && yellow[1] > 75 && yellow[1] < 175 && yellow[2] < 90, "yellow ink in red paint makes orange");
 }
 
 // Dry time: slower drying keeps a stroke wet for longer.
@@ -1464,6 +1595,7 @@ int main()
     spongeOnGrades();
     spongeSmearsOil();
     inkOnOwnColour();
+    inkBrushInPaint();
     dryTime();
     mottling();
     resolutionMatch();

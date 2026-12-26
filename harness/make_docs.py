@@ -51,6 +51,14 @@ d.text((8, 6), 'Wet: paint dragged through wet ink (left), paint-free brush (cen
 sheet.paste(a, (0, pad)); d.text((8, h + pad + 6), 'After the ink has dried', fill=ink); sheet.paste(b, (0, h + 2 * pad))
 sheet.resize((w * 3 // 4, (2 * (h + pad)) * 3 // 4)).save(f'{docs}/ink-paint-interaction.jpg', quality=88)
 
+# Ink through wet oil
+a = Image.open(f'{out}/ink-through-oil_s0_0.png').crop((0, 20, 720, 540)); b = Image.open(f'{out}/ink-through-oil_s0_2.png').crop((0, 20, 720, 540))
+w, h = a.size
+sheet = Image.new('RGB', (2 * w + 6, h + pad), grey); d = ImageDraw.Draw(sheet)
+for x, im, label in ((0, a, 'As the strokes end'), (w + 6, b, 'Dried')):
+    d.text((x + 8, 6), label, fill=ink); sheet.paste(im, (x, pad))
+sheet.save(f'{docs}/ink-through-oil.jpg', quality=88)
+
 # Water brush
 a = Image.open(f'{out}/blend_0.png'); b = Image.open(f'{out}/blend_1.png')
 w, h = a.size; pad = 22

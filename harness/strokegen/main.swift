@@ -525,6 +525,34 @@ func sameColourScenario() -> [Action] {
     return a
 }
 
+/// Three dots of red oil paint, each with a wet ink brush drawn down through
+/// it: ink of the same red, green and yellow. The brush should smear the
+/// dot, the colours mix, and the smear show no dab marks.
+///
+/// The dots of ink-through-oil named by `only` (0...2), or all of them.
+func inkThroughOilScenario(only: Int?) -> [Action] {
+    var a: [Action] = []
+    let red = color(168, 36, 22)
+    for (i, ink) in [red, color(0, 150, 40), color(255, 255, 0)].enumerated() {
+        if let only, only != i { continue }
+        let x = 120 + Float(only == nil ? i : 0) * 240
+        a.append(.stroke(StrokeSpec(tool: .oil, radius: 34, color: red, duration: 2.5,
+                                    path: { t in
+                                        let r = 41 * t, th = t * 5 * 2 * Float.pi
+                                        return SIMD2(x + r * cos(th), 235 + r * sin(th))
+                                    }, pressure: { _ in 0.8 })))
+        a.append(.stroke(StrokeSpec(tool: .ink, radius: 34, load: 0.75, water: 0.6, presence: 0.61, color: ink,
+                                    duration: 0.9, path: line(SIMD2(x - 7, 64), SIMD2(x + 9, 525)),
+                                    pressure: { t in t < 0.75 ? 0.85 : 0.85 - 2 * (t - 0.75) })))
+    }
+    a.append(.snapshot(0))
+    a.append(.wait(8))
+    a.append(.snapshot(1))
+    a.append(.wait(12))
+    a.append(.snapshot(2))
+    return a
+}
+
 /// One set of marks shown on each paper in turn: graphite and coloured
 /// pencil, an ink wash and line, oil paint. The paper changes underneath.
 func paperSwitchScenario() -> [Action] {
@@ -726,6 +754,7 @@ case "swatch": sim = Simulator(width: 300, height: 90)
 case "flow": sim = Simulator(width: 160, height: 64)
 case "blend": sim = Simulator(width: 640, height: 270)
 case "same-colour": sim = Simulator(width: 1380, height: 450)
+case "ink-through-oil": sim = Simulator(width: args.count > 3 ? 240 : 720, height: 560)
 case "papers": sim = Simulator(width: 600, height: 230)
 case "stamps": sim = Simulator(width: 800, height: 560)
 case "trim": sim = Simulator(width: 800, height: 300)
@@ -742,6 +771,7 @@ case "flow": sim.run(flowScenario())
 case "interact": sim.run(interactScenario())
 case "blend": sim.run(blendScenario())
 case "same-colour": sim.run(sameColourScenario())
+case "ink-through-oil": sim.run(inkThroughOilScenario(only: args.count > 3 ? Int(args[3]) : nil))
 case "papers": sim.run(paperSwitchScenario())
 case "stamps": sim.run(stampScenario())
 case "markers": sim.run(markerScenario())

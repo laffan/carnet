@@ -96,7 +96,7 @@ int main(int argc, char** argv)
 
     int frames = 0;
     std::vector<CarnetDab> dabs;
-    bool inkMixes = false;
+    bool inkMixes = false, inkNearPaint = false;
     // A stroke lays no dab at touchdown, so the frame it begins in may be
     // empty: its brush is loaded with the first dabs, not skipped.
     bool loadDue = false;
@@ -160,18 +160,22 @@ int main(int argc, char** argv)
             // paint for the rest of the stroke.
             if (begins) {
                 e.oilBrushLoad(dabs[0], load, CARNET_EXCHANGE_INK);
-                inkMixes = false;
+                inkMixes = inkNearPaint = false;
                 strokeOrigin = e.trackedWithHalo(time);
                 e.stirTiles = strokeOrigin;   // as Renderer: bit 31 of the tile bins
             }
             e.inkDeposit(dabs, time);
             for (const CarnetDab& d : dabs) {
                 Rect r = e.dabRect({d}, radius * scale * 1.42f + 3.0f);
+                for (int y = r.y0; y < r.y1 && !inkNearPaint; y += 2)
+                    for (int x = r.x0; x < r.x1 && !inkNearPaint; x += 2)
+                        inkNearPaint = e.oil.read(x, y).w > 0.0f;
+                inkMixes = inkMixes || inkNearPaint;
                 for (int y = r.y0; y < r.y1 && !inkMixes; y += 2)
                     for (int x = r.x0; x < r.x1 && !inkMixes; x += 2)
-                        inkMixes = e.oil.read(x, y).w > 0.0f || strokeOrigin[size_t(e.tileOf(x, y))]
+                        inkMixes = strokeOrigin[size_t(e.tileOf(x, y))]
                                    || (e.soluble.read(x, y).x > 0.0f && e.surf.read(x, y).x > 0.0f);
-                if (inkMixes) e.brushDab(d, CARNET_EXCHANGE_INK, time);
+                if (inkMixes) e.inkBrushDab(d, time, inkNearPaint);
             }
         } else if (tool == CARNET_TOOL_SPONGE) {
             // As Renderer: the sponge keeps what it took up from stroke to
@@ -207,6 +211,18 @@ int main(int argc, char** argv)
                 g[i] = uint8_t(255 * std::exp(-a / 12)); g[i + 1] = uint8_t(255 * std::exp(-b / 12)); g[i + 2] = uint8_t(std::min(255.0f, in.w * 800));
             }
             writePPM(prefix + "_raw" + std::to_string(snap) + ".ppm", W, H, g);
+        }
+        if (snap >= 0 && getenv("CARNET_OILF")) {
+            // Wet paint (colour, volume), wet ink and stain as raw floats (analysis).
+            std::vector<float> f;
+            for (int y = 0; y < e.H; ++y) for (int x = 0; x < e.W; ++x) {
+                for (simd_float4 t : {e.oil.read(x, y), e.ink.read(x, y), e.stain.read(x, y)})
+                    f.insert(f.end(), {t.x, t.y, t.z, t.w});
+            }
+            if (FILE* out = fopen((prefix + "_oil" + std::to_string(snap) + ".f32").c_str(), "wb")) {
+                fwrite(f.data(), 4, f.size(), out);
+                fclose(out);
+            }
         }
         if (snap >= 0 && getenv("CARNET_STAINF")) {
             // Stain sum and suspended pigment sum as raw floats (analysis).
