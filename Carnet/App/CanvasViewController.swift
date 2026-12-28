@@ -305,6 +305,8 @@ final class CanvasViewController: UIViewController {
     private static let canvasMargin: CGFloat = 15
     /// Rounding at a notebook page's corners, in points.
     private static let pageCornerRadius: CGFloat = 12
+    /// How much of a notebook's cover shows past its open pages, in points.
+    private static let coverLip: CGFloat = 5
     private let pageStack = UIStackView()
     private var pageThumbs: [UUID: UIImage] = [:]
     /// The page opened from its thumbnail: the progress shows under it
@@ -336,6 +338,11 @@ final class CanvasViewController: UIViewController {
     private var afterCanvasSaves: [() -> Void] = []
     private static let canvasSaveDelay: TimeInterval = 3
     private var autosaveTimer: Timer?
+    private weak var signaturesSheet: SignaturesViewController?
+    /// The open drawing while a notebook's pages need its memory to be
+    /// exported (see makeRoom), and whether they still do.
+    private var putAway: StrokeDocument?
+    private var roomWanted = false
     /// The grid of drawings the app opens to (over the canvas).
     private var browser: DocumentBrowserViewController?
     /// Runs once the drawing being opened is on the canvas (Export from the grid).
@@ -841,7 +848,8 @@ final class CanvasViewController: UIViewController {
     /// sidebar's icons, as far from them as they are from the screen's
     /// top and left edges, and a margin from the bottom and right edges,
     /// so all four of its edges show. The top edge also clears the colour
-    /// history's row.
+    /// history's row. A notebook's cover shows past its pages, so there it
+    /// is the cover's edge that sits so.
     private func updateCanvasInsets() {
         guard let r = renderer, let cv = canvasView, let row = topRowView, toolColumn.window != nil else { return }
         let m = Self.canvasMargin
@@ -852,8 +860,11 @@ final class CanvasViewController: UIViewController {
         // has slid to changes nothing here.
         let top = max(buttons.maxY + buttons.minY, chips.maxY + Self.colorClearance)
         let left: CGFloat = Self.sidebarWidth
-        r.setDisplayInsets(top: max(top, m), left: max(left, m), bottom: m, right: m, scale: cv.contentScaleFactor)
+        let lip = currentNotebook != nil ? Self.coverLip : 0
+        r.setDisplayInsets(top: max(top, m) + lip, left: max(left, m) + lip, bottom: m + lip, right: m + lip,
+                           scale: cv.contentScaleFactor)
         r.cornerRadius = currentNotebook != nil ? Float(Self.pageCornerRadius * cv.contentScaleFactor) : 0
+        r.coverLip = Float(lip * cv.contentScaleFactor)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -1266,11 +1277,12 @@ final class CanvasViewController: UIViewController {
     }
 
     /// The menu: Paste Image, Import Brush (the sheet where Procreate
-    /// brushes are tried and given a picture), Export, Clear (which asks
+    /// brushes are tried and given a picture), Export (a notebook's whole
+    /// as signatures, too), Clear (which asks
     /// first: it can't be undone; or the scratch paper) and Replay (not
     /// for a notebook's pages, nor while a drawing opens).
     private func menuItems() -> [UIMenuElement] {
-        let exportMenu = UIMenu(title: "Export", image: UIImage(systemName: "square.and.arrow.up"), children: [
+        var exports: [UIMenuElement] = [
             UIAction(title: "JPEG with paper") { [weak self] _ in
                 guard let self = self else { return }
                 self.export(.jpeg, from: self.menuButton)
@@ -1283,7 +1295,13 @@ final class CanvasViewController: UIViewController {
                 guard let self = self else { return }
                 self.export(.psd, from: self.menuButton)
             },
-        ])
+        ]
+        if let n = currentNotebook {
+            let signatures = UIAction(title: "Signatures (PDF)…") { [weak self] _ in self?.showSignatures(n.id) }
+            signatures.subtitle = "The whole notebook, to print and bind"
+            exports.append(signatures)
+        }
+        let exportMenu = UIMenu(title: "Export", image: UIImage(systemName: "square.and.arrow.up"), children: exports)
         let clearDrawing = UIAction(title: "Clear Drawing", image: UIImage(systemName: "trash"),
                                     attributes: .destructive) { [weak self] _ in self?.clearTapped() }
         clearDrawing.subtitle = "This can't be undone."
@@ -3723,6 +3741,7 @@ final class CanvasViewController: UIViewController {
             b.onNew = { [weak self] notebook in self?.askNew(notebook: notebook) }
             b.onDeleteNotebook = { [weak self] id in self?.deleteNotebook(id) }
             b.onDecorate = { [weak self] id in self?.decorateNotebook(id) }
+            b.onSignatures = { [weak self] id in self?.showSignatures(id) }
             b.onRename = { [weak self] id, name in
                 if let doc = self?.renderer?.document, doc.id == id { doc.name = name }
             }
@@ -3772,6 +3791,75 @@ final class CanvasViewController: UIViewController {
             if let self = self, self.currentTool == .oil, self.brushActive { self.selectTool(.oil, active: self.activeInHand) }
         }
         present(vc, animated: true)
+    }
+
+    // MARK: - Signatures
+
+    /// Export > Signatures: the whole notebook as a PDF to print and bind.
+    private func showSignatures(_ id: UUID) {
+        guard let r = renderer, let n = library.notebook(id), !n.pages.isEmpty, !opening,
+              presentedViewController == nil else { return }
+        finishPlacing(apply: true)
+        autosave(force: true)
+        let perInch = Self.screenPointsPerInch * Float(canvasView?.contentScaleFactor ?? 2)
+        let vc = SignaturesViewController(library: library, notebook: n, device: r.device, screenPixelsPerInch: perInch)
+        vc.makeRoom = { [weak self] w, h, then in
+            self?.roomWanted = true
+            // The open page is written first, to be read back as it is now.
+            self?.whenCanvasSaved { self?.makeRoom(width: w, height: h, then: then) }
+        }
+        vc.onClosed = { [weak self] in self?.bringBack() }
+        signaturesSheet = vc
+        let nav = UINavigationController(rootViewController: vc)
+        nav.modalPresentationStyle = .formSheet
+        // The sheet's size goes by what holds it.
+        nav.preferredContentSize = vc.preferredContentSize
+        present(nav, animated: true)
+    }
+
+    /// Room for a canvas of this size beside the open one. Where there
+    /// isn't, but would be without the open drawing, that (saved already)
+    /// gives way to a speck of paper until bringBack.
+    private func makeRoom(width: Int, height: Int, then done: @escaping (Bool) -> Void) {
+        guard let r = renderer, roomWanted, width <= r.maxTextureSide, height <= r.maxTextureSide else { done(false); return }
+        let need = Renderer.canvasBytes(width: width, height: height) * 5 / 4
+        if need <= availableMemory { done(true); return }
+        if putAway == nil {
+            guard need <= availableMemory + r.canvasBytes, !r.isRedrawing, !r.hasPendingLoad else { done(false); return }
+            putAway = r.latestDocument
+            _ = r.newDocument(scale: 1, name: "", size: SIMD2<Float>(64, 64))
+        }
+        // The canvas goes once the refreshes that still show it are done
+        // (and an earlier export's once its own are).
+        waitFor(3, { [weak self] in self.map { need <= $0.availableMemory } ?? false }, then: done)
+    }
+
+    /// The drawing put away is opened again, as it was saved.
+    private func bringBack() {
+        roomWanted = false
+        guard let doc = putAway else { return }
+        putAway = nil
+        let size = doc.canvasSize
+        // Once the export's canvas has gone: opened in too little memory,
+        // it would be opened smaller.
+        waitFor(3, { [weak self] in self?.canvasFits(width: size.width, height: size.height) ?? true }) { [weak self] _ in
+            guard let self = self, let r = self.renderer, !self.opening else { return }
+            if self.library.contains(doc.id) {
+                self.openDocument(doc.id)
+            } else {
+                r.load(doc)
+                self.afterLoad()
+            }
+        }
+    }
+
+    /// Calls back once `ready`, or after so many seconds, with whether it is.
+    private func waitFor(_ seconds: Double, _ ready: @escaping () -> Bool, then done: @escaping (Bool) -> Void) {
+        if ready() { done(true); return }
+        guard seconds > 0 else { done(false); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            self?.waitFor(seconds - 0.1, ready, then: done)
+        }
     }
 
     private func hideBrowser() {
@@ -4300,6 +4388,7 @@ final class CanvasViewController: UIViewController {
                 self?.browser?.refresh()
                 self?.pageThumbs[id] = nil
                 if self?.currentNotebook?.pages.contains(id) == true { self?.refreshPageStrip() }
+                self?.signaturesSheet?.pictureChanged(id)
             }
         }
         browser?.refresh()

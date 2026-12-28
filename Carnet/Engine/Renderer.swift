@@ -539,7 +539,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         case load(StrokeDocument)
         case snapshot(completion: (UUID, CanvasSnapshot?) -> Void)
         case restore(StrokeDocument, CanvasSnapshot)
-        case export(transparent: Bool, completion: (Data?) -> Void)
+        case pixels(clear: Bool, completion: (MTLBuffer?, Int, Int) -> Void)
         case thumbnail(maxSide: Int, completion: (Data?, Int, Int) -> Void)
         case paperSwatch(width: Int, height: Int, completion: (CGImage?) -> Void)
         case pick(center: SIMD2<Int>, radius: Int, completion: (SIMD3<Float>?) -> Void)
@@ -602,6 +602,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var layerOpacity: Float = 1
     /// Rounding at the canvas corners, in drawable pixels (0: square). Main thread.
     var cornerRadius: Float = 0 { didSet { if cornerRadius != oldValue { needsPresent = true } } }
+    /// How much of a notebook's cover shows round its open pages, in
+    /// drawable pixels (0: none). On screen only. Main thread.
+    var coverLip: Float = 0 { didSet { if coverLip != oldValue { needsPresent = true } } }
     /// Drawable pixels kept clear around the canvas (top, left, bottom,
     /// right) when it is fitted to the view: the gutter the bars sit in.
     private var displayInsets = SIMD4<Float>(0, 0, 0, 0)
@@ -948,7 +951,19 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// includes the paper; `transparent` gives a PNG of the marks alone.
     /// `completion` runs on the main queue.
     func export(transparent: Bool, completion: @escaping (Data?) -> Void) {
-        enqueue(.export(transparent: transparent, completion: completion))
+        pixels(clear: transparent) { pixels, w, h in
+            let data = pixels.flatMap { ImageExport.encode($0.contents(), width: w, height: h, transparent: transparent) }
+            DispatchQueue.main.async { completion(data) }
+        }
+    }
+
+    /// The canvas as it stands once the edits before this call have run:
+    /// RGBA bytes (sRGB) with no gaps between rows, its width and height;
+    /// nil when there is no memory for it. With its paper, or `clear`: the
+    /// marks over white, alpha saying how far they hide the paper.
+    /// `completion` runs on a background queue.
+    func pixels(clear: Bool, completion: @escaping (MTLBuffer?, Int, Int) -> Void) {
+        enqueue(.pixels(clear: clear, completion: completion))
     }
 
     /// A small picture of the canvas as it is shown, at most `maxSide`
@@ -3180,8 +3195,8 @@ final class Renderer: NSObject, MTKViewDelegate {
                 compute?.endEncoding()
                 compute = nil
                 encodeSnapshot(cb, completion: completion)
-            case .export(let transparent, let completion):
-                encodeExport(cb, compute: &compute, transparent: transparent, completion: completion)
+            case .pixels(let clear, let completion):
+                encodePixels(cb, compute: &compute, clear: clear, completion: completion)
             case .thumbnail(let maxSide, let completion):
                 compute?.endEncoding()
                 compute = nil
@@ -3342,6 +3357,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 du.shift = preview?.0 ?? SIMD2<Float>(0, 0)
                 du.fold = showsFold ? 1 : 0
                 du.radius = cornerRadius
+                du.cover = coverLip
                 if backdrop == nil { du.frame = displayFrame() }
                 if viewTurn != 0 {
                     du.turn = SIMD2<Float>(cos(viewTurn), sin(viewTurn))
@@ -4144,15 +4160,15 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     // MARK: - Export
 
-    private func encodeExport(_ cb: MTLCommandBuffer, compute: inout MTLComputeCommandEncoder?,
-                              transparent: Bool, completion: @escaping (Data?) -> Void) {
+    private func encodePixels(_ cb: MTLCommandBuffer, compute: inout MTLComputeCommandEncoder?,
+                              clear: Bool, completion: @escaping (MTLBuffer?, Int, Int) -> Void) {
         let w = canvasWidth, h = canvasHeight
         if exportImage == nil { exportImage = makeTexture(.rgba8Unorm, w, h) }
         if exportList == nil { exportList = device.makeBuffer(length: grid.count * 8, options: .storageModeShared) }
         let rowBytes = w * 4
         guard w > 0, h > 0, let image = exportImage, let list = exportList,
               let pixels = device.makeBuffer(length: rowBytes * h, options: .storageModeShared) else {
-            DispatchQueue.main.async { completion(nil) }
+            DispatchQueue.global(qos: .userInitiated).async { completion(nil, 0, 0) }
             return
         }
         let entries = list.contents().assumingMemoryBound(to: SIMD2<UInt32>.self)
@@ -4162,10 +4178,10 @@ final class Renderer: NSObject, MTKViewDelegate {
         if let existing = compute { enc = existing } else { enc = cb.makeComputeCommandEncoder()! }
         var u = uniforms()
         u.tileCount = Int32(grid.count)
-        u.flags = transparent ? Int32(CARNET_COMPOSITE_CLEAR) : Int32(CARNET_COMPOSITE_VIEW)
+        u.flags = clear ? Int32(CARNET_COMPOSITE_CLEAR) : Int32(CARNET_COMPOSITE_VIEW)
         // A layered scrap's picture with its paper is every layer, as
         // shown; transparent, the open layer alone (it is kept so).
-        let layers = transparent ? nil : shownLayers
+        let layers = clear ? nil : shownLayers
         if layers != nil {
             u.flags = Int32(CARNET_COMPOSITE_VIEW | CARNET_COMPOSITE_LAYERS)
             u.layerOpacity = layerOpacity
@@ -4193,10 +4209,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                   destinationBytesPerRow: rowBytes, destinationBytesPerImage: rowBytes * h)
         blit.endEncoding()
         cb.addCompletedHandler { _ in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let data = ImageExport.encode(pixels.contents(), width: w, height: h, transparent: transparent)
-                DispatchQueue.main.async { completion(data) }
-            }
+            DispatchQueue.global(qos: .userInitiated).async { completion(pixels, w, h) }
         }
     }
 

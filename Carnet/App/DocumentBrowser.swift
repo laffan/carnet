@@ -33,6 +33,8 @@ final class DocumentBrowserViewController: UIViewController, UIContextMenuIntera
     var onDeleteNotebook: ((UUID) -> Void)?
     /// Decorate a notebook's cover.
     var onDecorate: ((UUID) -> Void)?
+    /// Export > Signatures: the whole notebook as a PDF to print and bind.
+    var onSignatures: ((UUID) -> Void)?
     /// Export a drawing: JPEG with the paper, a transparent PNG, or a
     /// Photoshop file. The view is where the share sheet points.
     var onExport: ((UUID, ExportFormat, UIView) -> Void)?
@@ -645,6 +647,9 @@ final class DocumentBrowserViewController: UIViewController, UIContextMenuIntera
         case .notebook(let n):
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self, weak v] _ in
                 guard let v = v else { return nil }
+                let signatures = UIAction(title: "Signatures (PDF)…") { _ in self?.onSignatures?(n.id) }
+                signatures.subtitle = "To print and bind"
+                let export = UIMenu(title: "Export", image: UIImage(systemName: "square.and.arrow.up"), children: [signatures])
                 return UIMenu(children: [
                     UIAction(title: "View Info", image: UIImage(systemName: "info.circle")) { _ in
                         self?.showInfo(for: v.item, from: v)
@@ -657,6 +662,7 @@ final class DocumentBrowserViewController: UIViewController, UIContextMenuIntera
                     UIAction(title: "Decorate", image: UIImage(systemName: "paintbrush.pointed")) { _ in
                         self?.onDecorate?(n.id)
                     },
+                    export,
                     UIAction(title: "Rename", image: UIImage(systemName: "pencil")) { _ in self?.askRenameNotebook(n) },
                     UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
                         self?.confirmDeleteNotebook(n)

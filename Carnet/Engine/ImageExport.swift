@@ -36,26 +36,61 @@ enum ImageExport {
         let px = bytes.assumingMemoryBound(to: UInt8.self)
         if transparent { whiteToAlpha(px, count: width * height) }
         #if canImport(ImageIO)
+        return image(bytes, width: width, height: height, alpha: transparent ? .premultipliedLast : .noneSkipLast)
+            .flatMap { encode($0, quality: transparent ? nil : 0.92) }
+        #else
+        return nil
+        #endif
+    }
+
+    /// An open spread's two pages, left and right, as JPEGs to print (the
+    /// alpha ignored): the canvas's own pixels, cut at the fold.
+    static func encodeHalves(_ bytes: UnsafeMutableRawPointer, width: Int, height: Int) -> (left: Data, right: Data)? {
+        #if canImport(ImageIO)
+        let fold = width / 2
+        guard fold > 0, let spread = image(bytes, width: width, height: height, alpha: .noneSkipLast),
+              let left = spread.cropping(to: CGRect(x: 0, y: 0, width: fold, height: height)).flatMap({ encode($0, quality: 0.95) }),
+              let right = spread.cropping(to: CGRect(x: fold, y: 0, width: width - fold, height: height))
+                .flatMap({ encode($0, quality: 0.95) }) else { return nil }
+        return (left, right)
+        #else
+        return nil
+        #endif
+    }
+
+    /// The colours of these pictures, for a file that carries them (nil:
+    /// not known here).
+    static var profile: Data? {
+        #if canImport(ImageIO)
+        return CGColorSpace(name: CGColorSpace.sRGB)?.copyICCData() as Data?
+        #else
+        return nil
+        #endif
+    }
+
+    #if canImport(ImageIO)
+    private static func image(_ bytes: UnsafeMutableRawPointer, width: Int, height: Int, alpha: CGImageAlphaInfo) -> CGImage? {
         let rowBytes = width * 4
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let provider = CGDataProvider(data: Data(bytes: bytes, count: rowBytes * height) as CFData) else {
             return nil
         }
-        let alpha: CGImageAlphaInfo = transparent ? .premultipliedLast : .noneSkipLast
-        guard let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                                  bytesPerRow: rowBytes, space: space,
-                                  bitmapInfo: CGBitmapInfo(rawValue: alpha.rawValue),
-                                  provider: provider, decode: nil, shouldInterpolate: false,
-                                  intent: .defaultIntent) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                       bytesPerRow: rowBytes, space: space,
+                       bitmapInfo: CGBitmapInfo(rawValue: alpha.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false,
+                       intent: .defaultIntent)
+    }
+
+    /// JPEG at `quality`, or PNG when nil.
+    private static func encode(_ image: CGImage, quality: Double?) -> Data? {
         let out = NSMutableData()
-        let type = (transparent ? UTType.png : UTType.jpeg).identifier as CFString
+        let type = (quality == nil ? UTType.png : UTType.jpeg).identifier as CFString
         guard let dest = CGImageDestinationCreateWithData(out as CFMutableData, type, 1, nil) else { return nil }
-        let options: [CFString: Any] = transparent ? [:] : [kCGImageDestinationLossyCompressionQuality: 0.92]
+        let options: [CFString: Any] = quality.map { [kCGImageDestinationLossyCompressionQuality: $0] } ?? [:]
         CGImageDestinationAddImage(dest, image, options as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { return nil }
         return out as Data
-        #else
-        return nil
-        #endif
     }
+    #endif
 }

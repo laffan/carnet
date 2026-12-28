@@ -12,6 +12,9 @@
 #   make pencil    a test sheet of the pencil's grades (build/out)
 #   make stamp     a test sheet of rubber stamp prints (build/out)
 #   make sponge    the sponge on each medium (build/out)
+#   make cover     the lip of a notebook's cover round its pages (build/out/cover)
+#   make signatures  a notebook's signatures cut, folded and read through, and
+#                  sample PDFs of numbered pages (build/out/signatures)
 #   make run       build everything, render all scenarios on all surfaces
 #                  into build/out/*.png
 #
@@ -26,7 +29,7 @@ BUILD    := build
 SCENARIOS := ink wash pencil oil mixed interact blend
 SURFACES  := 0 1 2
 
-.PHONY: all check test run clean psd brush library tips pencil stamp sponge
+.PHONY: all check test run clean psd brush library tips pencil stamp sponge cover signatures
 
 all: $(BUILD)/run $(BUILD)/strokegen
 
@@ -117,6 +120,27 @@ $(BUILD)/psd_test: psd_test/main.c $(PSD_SRC) | $(BUILD)
 
 BRUSH_SRC := ../Carnet/Engine/BrushCodec.c ../Carnet/Engine/BrushCodec.h
 
+# The lip of a notebook's cover round its open pages, as the screen shows it.
+$(BUILD)/cover_preview: cover_preview.cpp engine.h $(SHADERS)/CarnetCore.h $(SHADERS)/CarnetCompat.h $(SHADERS)/CarnetTypes.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) cover_preview.cpp -o $@
+
+cover: $(BUILD)/cover_preview
+	mkdir -p $(BUILD)/out/cover
+	$(BUILD)/cover_preview $(BUILD)/out/cover
+	python3 topng.py $(BUILD)/out/cover
+
+# A notebook's signatures: every layout printed, cut, folded and read
+# through, and the PDF's structure. The sample PDFs want Python's Pillow
+# for their numbered pages; the test itself needs only Swift.
+SIGNATURE_SRC := ../Carnet/Engine/Signatures.swift ../Carnet/Engine/PDFFile.swift ../Carnet/Engine/SignaturePDF.swift
+
+$(BUILD)/signature_test: signature_test/main.swift $(SIGNATURE_SRC) | $(BUILD)
+	$(SWIFTC) -O $(SIGNATURE_SRC) signature_test/main.swift -o $@
+
+signatures: $(BUILD)/signature_test
+	python3 signature_test/pages.py $(BUILD)/out/signatures
+	$(BUILD)/signature_test $(BUILD)/out/signatures
+
 # The Procreate brush reader, with the sanitizers as the PSD test has them.
 # BRUSHES=path/to/a.brush prints what the reader finds in your own files.
 $(BUILD)/brush_test: brush_test/main.c $(BRUSH_SRC) | $(BUILD)
@@ -164,8 +188,9 @@ psd: $(BUILD)/psd_test
 	$(BUILD)/psd_test
 	psd_test/crosscheck.sh $(BUILD)/psd_test
 
-test: $(BUILD)/media_test $(BUILD)/erase_test $(BUILD)/tip_test $(BUILD)/place_test $(BUILD)/stroke_test $(BUILD)/style_test psd brush
+test: $(BUILD)/media_test $(BUILD)/erase_test $(BUILD)/tip_test $(BUILD)/place_test $(BUILD)/stroke_test $(BUILD)/style_test $(BUILD)/signature_test psd brush
 	$(BUILD)/style_test
+	$(BUILD)/signature_test
 	$(BUILD)/stroke_test
 	OMP_NUM_THREADS=1 $(BUILD)/media_test
 	$(BUILD)/erase_test

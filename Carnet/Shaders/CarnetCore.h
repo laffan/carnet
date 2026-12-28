@@ -4616,6 +4616,52 @@ SPL_INLINE StampInk stampPrint(float face, float faceNear, float2 uv, float2 ref
     return out;
 }
 
+// ---------------------------------------------------------------------------
+// The notebook's cover round its open pages (shown only, see f_display)
+// ---------------------------------------------------------------------------
+
+// Distance outside a rectangle with rounded corners about the origin
+// (negative inside).
+SPL_INLINE float roundedRectDistance(float2 p, float2 halfSize, float r)
+{
+    float2 q = abs(p) - (halfSize - r);
+    return length(max(q, f2(0.0f, 0.0f))) + min(max(q.x, q.y), 0.0f) - r;
+}
+
+SPL_CONSTANT float COVER_LEATHER = 0.150f;  // the leather's grey (sRGB), as in the covers' pictures
+SPL_CONSTANT float COVER_WORN    = 0.200f;  // how much lighter its worn edge is
+SPL_CONSTANT float COVER_SHADE   = 0.60f;   // how dark the pages' shadow lies on it at their edge
+
+// The black leather of the cover that shows past the edge of an open
+// notebook's pages, `lip` pixels wide: the pages' shadow against them, the
+// leather's grain, the rim worn pale, and top and bottom the two hinges
+// either side of the spine, behind the fold. p: from the middle of the
+// spread; d: how far outside the pages (roundedRectDistance, so the cover's
+// corners round about the same centres as the pages'); pageWidth: one
+// folded page, which the spine's width goes by. All in screen pixels with
+// the page square. sRGB, and how much of the pixel it covers.
+SPL_INLINE float4 coverLip(float2 p, float d, float lip, float pageWidth)
+{
+    float t = saturate(d / lip);
+    float grain = 0.030f * gnoise(p * 0.45f, 71u) + 0.022f * gnoise(p * 0.16f, 73u);
+    float v = COVER_LEATHER + grain;
+    // The rim, pale where it is rubbed, and turning away past it.
+    float rub = 0.75f + 0.5f * gnoise(p * 0.035f, 79u) + 0.35f * gnoise(p * 0.3f, 83u);
+    float worn = COVER_WORN * rub * smoothstep(0.52f, 0.74f, t) * (1.0f - smoothstep(0.80f, 1.0f, t));
+    v = mix(v, 0.75f * COVER_LEATHER, smoothstep(0.84f, 1.0f, t));
+    // The hinges: a groove each side of the spine, its far side catching
+    // the light.
+    float spine = clamp(0.028f * pageWidth, 1.5f * lip, 4.0f * lip);
+    float h = (abs(p.x) - spine) / (0.22f * lip);
+    float groove = exp(-h * h);
+    float ridge = exp(-(h - 1.8f) * (h - 1.8f));
+    v = v * (1.0f - 0.65f * groove) + 0.07f * ridge;
+    worn *= 1.0f - 0.8f * groove;
+    float shade = 1.0f - COVER_SHADE * exp(-max(d, 0.0f) / (0.22f * lip));
+    float3 rgb = (f3(v, v, v) + worn * f3(1.0f, 0.95f, 0.90f)) * shade;
+    return f4(max(rgb, f3(0.0f, 0.0f, 0.0f)), saturate(lip - d + 0.5f));
+}
+
 } // namespace carnet
 
 #endif // CARNET_CORE_H

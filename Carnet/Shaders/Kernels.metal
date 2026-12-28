@@ -1900,6 +1900,32 @@ static inline float4 displayTap(texture2d<float, access::sample> image, float2 c
     return acc / float(n * n);
 }
 
+// Drawable pixels from the page's edge as it lies on screen, cut to D.frame
+// when one is given (the renderer gives the page's own place, so nothing is
+// cut and a zoomed page spreads under the bars): negative on the page.
+static inline float pageDistance(constant CarnetDisplayUniforms& D, float2 pos)
+{
+    float2 lo = D.offset, hi = D.offset + D.canvasSize * D.scale;
+    if (D.frame.z > D.frame.x) {
+        lo = max(lo, D.frame.xy);
+        hi = min(hi, D.frame.zw);
+    }
+    float2 halfSize = max(0.5f * (hi - lo), float2(0.0f));
+    float r = min(max(D.radius, 0.0f), min(halfSize.x, halfSize.y));
+    return carnet::roundedRectDistance(pos - 0.5f * (lo + hi), halfSize, r);
+}
+
+// What shows `d` pixels past the page's edge: the gutter, or first the lip
+// of a notebook's cover, which its open pages lie on. Shown only, never
+// drawn into the canvas or an export.
+static inline float4 pastPage(constant CarnetDisplayUniforms& D, float2 pos, float d)
+{
+    if (D.cover <= 0.0f || d > D.cover + 0.5f) return D.gutter;
+    float2 size = D.canvasSize * D.scale;
+    float4 lip = carnet::coverLip(pos - (D.offset + 0.5f * size), d, D.cover, 0.5f * size.x);
+    return mix(D.gutter, carnet::f4(lip.xyz, 1.0f), lip.w);
+}
+
 fragment float4 f_display(DisplayVertexOut in                     [[stage_in]],
                           constant CarnetDisplayUniforms& D        [[buffer(0)]],
                           constant CarnetPieceWarp& W              [[buffer(1)]],
@@ -1917,9 +1943,6 @@ fragment float4 f_display(DisplayVertexOut in                     [[stage_in]],
                           texture2d<float, access::sample> pOil   [[texture(11)]],
                           texture2d<float, access::sample> over   [[texture(12)]])
 {
-    // Past the canvas: the gutter's grey, or clear over the background
-    // sheet (premultiplied either way).
-    const float4 gutter = D.gutter;
     // The page may be turned on screen: everything below works on the
     // point as it would be with the page square to the screen.
     float2 pos = in.position.xy;
@@ -1929,7 +1952,7 @@ fragment float4 f_display(DisplayVertexOut in                     [[stage_in]],
     }
     float2 cp = (pos - D.offset) / D.scale;
     if (cp.x < 0.0f || cp.y < 0.0f || cp.x >= D.canvasSize.x || cp.y >= D.canvasSize.y) {
-        return D.backdrop > 0.5f ? float4(0.0f) : gutter;
+        return D.backdrop > 0.5f ? float4(0.0f) : pastPage(D, pos, pageDistance(D, pos));
     }
     if (D.backdrop > 0.5f) {
         // The background sheet: the marks (composited on white, alpha =
@@ -2042,22 +2065,9 @@ fragment float4 f_display(DisplayVertexOut in                     [[stage_in]],
         float a = 0.5f * saturate(1.75f - dx);
         c = carnet::f4(mix(c.xyz, float3(0.45f), a), c.w);
     }
-    // The canvas's edge: where it lies on screen, cut to D.frame when one
-    // is given (the renderer gives the page's own place, so nothing is cut
-    // and a zoomed page spreads under the bars). Outside is the gutter,
-    // with rounded corners when asked (antialiased).
-    float2 lo = D.offset, hi = D.offset + D.canvasSize * D.scale;
-    if (D.frame.z > D.frame.x) {
-        lo = max(lo, D.frame.xy);
-        hi = min(hi, D.frame.zw);
-    }
-    {
-        float2 halfSize = max(0.5f * (hi - lo), float2(0.0f));
-        float2 centre = 0.5f * (lo + hi);
-        float r = min(max(D.radius, 0.0f), min(halfSize.x, halfSize.y));
-        float2 q = abs(pos - centre) - (halfSize - r);
-        float d = length(max(q, float2(0.0f))) + min(max(q.x, q.y), 0.0f) - r;
-        c = mix(c, gutter, saturate(d + 0.5f));
-    }
+    // The canvas's edge, with rounded corners when asked (antialiased):
+    // past it is the gutter, or the cover a notebook's pages lie on.
+    float d = pageDistance(D, pos);
+    if (d > -0.5f) c = mix(c, pastPage(D, pos, d), saturate(d + 0.5f));
     return c;
 }

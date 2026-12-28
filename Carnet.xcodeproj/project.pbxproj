@@ -17,6 +17,8 @@
 		439B288BF2D7AD22A4C56BC6 /* Palettes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27539E5890BCA659235A438 /* Palettes.swift */; };
 		72F241DAAF5938DA5588EED6 /* ImportedBrushes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DCB657200A564B9C643BE30 /* ImportedBrushes.swift */; };
 		72340B6F66B0E99B0F5DD66A /* ImportBrushSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 462C99EF4A4AAADECE84C10E /* ImportBrushSheet.swift */; };
+		35EC6F18F6FE24C6F8495D27 /* SignatureExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1026B6EA107A40A01C2C9BCF /* SignatureExport.swift */; };
+		17558AC22DF4533471E2CA8B /* SignaturesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98B45CB1F1BD870C8376F9BD /* SignaturesViewController.swift */; };
 		B192BDC6250063016967D619 /* Stampbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = B472E1DDC9243C2FF819D827 /* Stampbox.swift */; };
 		C6E9823569AA2C7AE58B544D /* Guides.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBB7DEB650DD45523E9939D1 /* Guides.swift */; };
 		8A3C5E7F9B1D2F4A6C8E0B13 /* DocumentLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B4D6F8A0C2E4B6D8F1A3C57 /* DocumentLibrary.swift */; };
@@ -24,6 +26,9 @@
 		BBAA600C09D89025293D56CB /* CanvasTiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCA4BA2DB6B4D53EE5CA50B6 /* CanvasTiles.swift */; };
 		5C4EB0912D7F6E8A0B2C3D55 /* StrokeDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D5FC1A23E807F9B1C3D4E66 /* StrokeDocument.swift */; };
 		1E0A7C5D9B3F4E2A8C6D0F11 /* ImageExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F1B8D6EAC404F3B9D7E1A22 /* ImageExport.swift */; };
+		BC8B5B94D29E800CB2659F57 /* PDFFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6A3CB578DE247B9F07E6266 /* PDFFile.swift */; };
+		4B2562AB8527E59E883D59AE /* SignaturePDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = 273BB841E6DBB139F958F1E7 /* SignaturePDF.swift */; };
+		0AA17D13A0BB5251E4A072ED /* Signatures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BF2A6E2E3257D46B274313E /* Signatures.swift */; };
 		8E895CC59FACF7453A167102 /* FrameMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74144431040E3321DCCF5CCF /* FrameMetrics.swift */; };
 		B6E43FAA3ED6AC93D2E7D04B /* Renderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24B9228D2791A03BBB08A3BA /* Renderer.swift */; };
 		A7E195D21058EE6BD8FA46DA /* Kernels.metal in Sources */ = {isa = PBXBuildFile; fileRef = 7835597F8ACC46E1082F43E0 /* Kernels.metal */; };
@@ -50,6 +55,8 @@
 		C27539E5890BCA659235A438 /* Palettes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Palettes.swift"; sourceTree = "<group>"; };
 		0DCB657200A564B9C643BE30 /* ImportedBrushes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ImportedBrushes.swift"; sourceTree = "<group>"; };
 		462C99EF4A4AAADECE84C10E /* ImportBrushSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ImportBrushSheet.swift"; sourceTree = "<group>"; };
+		1026B6EA107A40A01C2C9BCF /* SignatureExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SignatureExport.swift"; sourceTree = "<group>"; };
+		98B45CB1F1BD870C8376F9BD /* SignaturesViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SignaturesViewController.swift"; sourceTree = "<group>"; };
 		B472E1DDC9243C2FF819D827 /* Stampbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Stampbox.swift"; sourceTree = "<group>"; };
 		EBB7DEB650DD45523E9939D1 /* Guides.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Guides.swift"; sourceTree = "<group>"; };
 		9B4D6F8A0C2E4B6D8F1A3C57 /* DocumentLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DocumentLibrary.swift"; sourceTree = "<group>"; };
@@ -57,6 +64,9 @@
 		DCA4BA2DB6B4D53EE5CA50B6 /* CanvasTiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CanvasTiles.swift"; sourceTree = "<group>"; };
 		6D5FC1A23E807F9B1C3D4E66 /* StrokeDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StrokeDocument.swift"; sourceTree = "<group>"; };
 		2F1B8D6EAC404F3B9D7E1A22 /* ImageExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ImageExport.swift"; sourceTree = "<group>"; };
+		A6A3CB578DE247B9F07E6266 /* PDFFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PDFFile.swift"; sourceTree = "<group>"; };
+		273BB841E6DBB139F958F1E7 /* SignaturePDF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SignaturePDF.swift"; sourceTree = "<group>"; };
+		1BF2A6E2E3257D46B274313E /* Signatures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Signatures.swift"; sourceTree = "<group>"; };
 		74144431040E3321DCCF5CCF /* FrameMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FrameMetrics.swift"; sourceTree = "<group>"; };
 		24B9228D2791A03BBB08A3BA /* Renderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Renderer.swift"; sourceTree = "<group>"; };
 		F902DAB156B6ABF2E1450A78 /* Carnet-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Carnet-Bridging-Header.h"; sourceTree = "<group>"; };
@@ -133,6 +143,8 @@
 				C27539E5890BCA659235A438 /* Palettes.swift */,
 				0DCB657200A564B9C643BE30 /* ImportedBrushes.swift */,
 				462C99EF4A4AAADECE84C10E /* ImportBrushSheet.swift */,
+				1026B6EA107A40A01C2C9BCF /* SignatureExport.swift */,
+				98B45CB1F1BD870C8376F9BD /* SignaturesViewController.swift */,
 				B472E1DDC9243C2FF819D827 /* Stampbox.swift */,
 				EBB7DEB650DD45523E9939D1 /* Guides.swift */,
 				9B4D6F8A0C2E4B6D8F1A3C57 /* DocumentLibrary.swift */,
@@ -151,6 +163,9 @@
 				DCA4BA2DB6B4D53EE5CA50B6 /* CanvasTiles.swift */,
 				6D5FC1A23E807F9B1C3D4E66 /* StrokeDocument.swift */,
 				2F1B8D6EAC404F3B9D7E1A22 /* ImageExport.swift */,
+				A6A3CB578DE247B9F07E6266 /* PDFFile.swift */,
+				273BB841E6DBB139F958F1E7 /* SignaturePDF.swift */,
+				1BF2A6E2E3257D46B274313E /* Signatures.swift */,
 				74144431040E3321DCCF5CCF /* FrameMetrics.swift */,
 				24B9228D2791A03BBB08A3BA /* Renderer.swift */,
 				C1A0B2C3D4E5F60718293A42 /* CanvasSnapshot.swift */,
@@ -255,6 +270,8 @@
 				439B288BF2D7AD22A4C56BC6 /* Palettes.swift in Sources */,
 				72F241DAAF5938DA5588EED6 /* ImportedBrushes.swift in Sources */,
 				72340B6F66B0E99B0F5DD66A /* ImportBrushSheet.swift in Sources */,
+				35EC6F18F6FE24C6F8495D27 /* SignatureExport.swift in Sources */,
+				17558AC22DF4533471E2CA8B /* SignaturesViewController.swift in Sources */,
 				B192BDC6250063016967D619 /* Stampbox.swift in Sources */,
 				C6E9823569AA2C7AE58B544D /* Guides.swift in Sources */,
 				8A3C5E7F9B1D2F4A6C8E0B13 /* DocumentLibrary.swift in Sources */,
@@ -262,6 +279,9 @@
 				BBAA600C09D89025293D56CB /* CanvasTiles.swift in Sources */,
 				5C4EB0912D7F6E8A0B2C3D55 /* StrokeDocument.swift in Sources */,
 				1E0A7C5D9B3F4E2A8C6D0F11 /* ImageExport.swift in Sources */,
+				BC8B5B94D29E800CB2659F57 /* PDFFile.swift in Sources */,
+				4B2562AB8527E59E883D59AE /* SignaturePDF.swift in Sources */,
+				0AA17D13A0BB5251E4A072ED /* Signatures.swift in Sources */,
 				8E895CC59FACF7453A167102 /* FrameMetrics.swift in Sources */,
 				B6E43FAA3ED6AC93D2E7D04B /* Renderer.swift in Sources */,
 				C1A0B2C3D4E5F60718293A41 /* CanvasSnapshot.swift in Sources */,

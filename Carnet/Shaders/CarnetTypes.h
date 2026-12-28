@@ -307,7 +307,7 @@ typedef struct {
     // What shows past the canvas's edge (premultiplied): the gutter's
     // grey, or clear where the background sheet lies under the canvas.
     simd_float4 gutter;
-    float padD1;
+    float cover;             // drawable pixels of the notebook's cover showing round its page (0: none)
     float layers;            // 1: a layered scrap; while moving, texture 12 (the layers over
                              // the open one, premultiplied) is laid over the dragged marks
     // The page turned on screen (cos, sin of the clockwise turn) about

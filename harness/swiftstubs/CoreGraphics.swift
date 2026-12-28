@@ -40,6 +40,7 @@ public class NSFileCoordinator {
 public enum CGColorSpaceModel { case unknown, monochrome, rgb, cmyk, lab, deviceN, indexed, pattern, XYZ }
 public class CGColorSpace {
   public var model: CGColorSpaceModel { .rgb }
+  public func copyICCData() -> CFData? { nil }
   public static let sRGB = "kCGColorSpaceSRGB" as CFString; public static let linearSRGB = "kCGColorSpaceLinearSRGB" as CFString
   public static let genericGrayGamma2_2 = "kCGColorSpaceGenericGrayGamma2_2" as CFString; public static let displayP3 = "kCGColorSpaceDisplayP3" as CFString
   public static let linearGray = "kCGColorSpaceLinearGray" as CFString
