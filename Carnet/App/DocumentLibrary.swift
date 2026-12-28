@@ -648,6 +648,17 @@ final class DocumentLibrary {
         UIImage(contentsOfFile: url(id, "jpg").path)
     }
 
+    /// A page's thumbnail and the paper it is on, which its strokes say:
+    /// both read in the background, after anything still being saved, and
+    /// handed over there.
+    func thumbnailAndPaper(_ id: UUID, then done: @escaping (UIImage?, SurfaceKind?) -> Void) {
+        let strokes = url(id, "carnet"), picture = url(id, "jpg")
+        queue.async {
+            let doc = (try? Data(contentsOf: strokes)).flatMap { try? StrokeDocument.decode($0) }
+            done(UIImage(contentsOfFile: picture.path), doc.flatMap { SurfaceKind(rawValue: $0.currentSurface) })
+        }
+    }
+
     /// Saves the document's strokes and details. Call on the main thread:
     /// the strokes are encoded now, written in the background.
     /// Saves `doc`; `dpi` gives a new drawing its print size, and

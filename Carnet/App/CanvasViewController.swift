@@ -306,7 +306,7 @@ final class CanvasViewController: UIViewController {
     /// Rounding at a notebook page's corners, in points.
     private static let pageCornerRadius: CGFloat = 12
     /// How much of a notebook's cover shows past its open pages, in points.
-    private static let coverLip: CGFloat = 5
+    private static let coverLip: CGFloat = 10
     private let pageStack = UIStackView()
     private var pageThumbs: [UUID: UIImage] = [:]
     /// The page opened from its thumbnail: the progress shows under it
@@ -1298,7 +1298,6 @@ final class CanvasViewController: UIViewController {
         ]
         if let n = currentNotebook {
             let signatures = UIAction(title: "Signatures (PDF)…") { [weak self] _ in self?.showSignatures(n.id) }
-            signatures.subtitle = "The whole notebook, to print and bind"
             exports.append(signatures)
         }
         let exportMenu = UIMenu(title: "Export", image: UIImage(systemName: "square.and.arrow.up"), children: exports)

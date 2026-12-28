@@ -2,10 +2,10 @@
 //
 // Export > Signatures: a notebook as a PDF of folded signatures to print,
 // fold and sew. The options are down the left; on the right is each printed
-// sheet as it will come out, front and back, with the pages' own pictures,
-// and what it all makes in words. Export renders every page at its canvas's
-// full resolution (SignatureExport.swift) and shares the file. The options
-// are kept between launches, for every notebook.
+// sheet as it will come out, front and back, with the pages' own pictures
+// and the edge the printer flips it on. Export renders every page at its
+// canvas's full resolution (SignatureExport.swift) and shares the file. The
+// options are kept between launches, for every notebook.
 
 import MetalKit
 import UIKit
@@ -29,6 +29,11 @@ final class SignaturesViewController: UIViewController {
     private var shown = 0
     private var exporter: SignatureExporter?
     private var thumbnails: [Int: UIImage] = [:]
+    /// The same without their paper, and those being made: each with a
+    /// number of its own, so one made from an old picture is known.
+    private var bareMarks: [Int: UIImage] = [:]
+    private var lifting: [Int: Int] = [:]
+    private var lifts = 0
     private var missing: Set<Int> = []
 
     private static let optionsKey = "SignatureOptions"
@@ -44,7 +49,7 @@ final class SignaturesViewController: UIViewController {
     private let sideLabel = UILabel()
     private let backButton = UIButton(type: .system)
     private let forwardButton = UIButton(type: .system)
-    private let notesLabel = UILabel()
+    private let warningLabel = UILabel()
     private let progressRow = UIStackView()
     private let progressBar = UIProgressView(progressViewStyle: .default)
     private let progressLabel = UILabel()
@@ -61,16 +66,16 @@ final class SignaturesViewController: UIViewController {
     private var percentRow: UIView?
     private let fillSwitch = UISwitch()
     private var fillRow: UIView?
-    private let paperSwitch = UISwitch()
+    private let textureSwitch = UISwitch()
     private let cropSwitch = UISwitch()
     private let foldSwitch = UISwitch()
     private let labelSwitch = UISwitch()
     private let creepSwitch = UISwitch()
     private let creepField = UITextField()
     private var creepRow: UIView?
-    private let turnControl = UISegmentedControl(items: ["Short edge", "Long edge"])
-    private let shiftXField = UITextField()
-    private let shiftYField = UITextField()
+    private let flipControl = UISegmentedControl(items: ["Short edge", "Long edge"])
+    private let offsetXField = UITextField()
+    private let offsetYField = UITextField()
     private var unitLabels: [UILabel] = []
 
     /// `screenPixelsPerInch`: what a page made to the screen's size, with
@@ -82,8 +87,7 @@ final class SignaturesViewController: UIViewController {
         let perInch = CGFloat(notebook.dpi.flatMap { $0 > 0 ? $0 : nil } ?? screenPixelsPerInch)
         book = SignatureLayout.Book(name: notebook.name, spreads: notebook.pages.count,
                                     page: CGSize(width: CGFloat(notebook.width) / 2 / perInch * 72,
-                                                 height: CGFloat(notebook.height) / perInch * 72),
-                                    pixels: notebook.canvasSize.width / 2)
+                                                 height: CGFloat(notebook.height) / perInch * 72))
         let metric = Locale.current.measurementSystem == .metric
         let defaults = UserDefaults.standard
         millimetres = defaults.object(forKey: Self.millimetresKey) as? Bool
@@ -121,7 +125,7 @@ final class SignaturesViewController: UIViewController {
         makeControls()
         buildForm()
 
-        preview.picture = { [weak self] k in self?.thumbnail(k) }
+        preview.picture = { [weak self] k in self?.picture(k) }
         preview.isAccessibilityElement = true
         preview.setContentHuggingPriority(.defaultLow, for: .vertical)
         preview.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -139,8 +143,10 @@ final class SignaturesViewController: UIViewController {
         sideLabel.textAlignment = .center
         let pager = UIStackView(arrangedSubviews: [backButton, sideLabel, forwardButton])
         pager.alignment = .center
-        notesLabel.numberOfLines = 0
-        notesLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        warningLabel.numberOfLines = 0
+        warningLabel.font = .preferredFont(forTextStyle: .footnote)
+        warningLabel.textColor = .systemRed
+        warningLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
         progressLabel.font = .preferredFont(forTextStyle: .footnote)
         progressLabel.textColor = .secondaryLabel
@@ -150,7 +156,7 @@ final class SignaturesViewController: UIViewController {
         progressRow.addArrangedSubview(progressBar)
         progressRow.isHidden = true
 
-        for v in [preview, pager, notesLabel, progressRow] { right.addArrangedSubview(v) }
+        for v in [preview, pager, warningLabel, progressRow] { right.addArrangedSubview(v) }
         right.axis = .vertical
         right.spacing = 10
 
@@ -211,7 +217,8 @@ final class SignaturesViewController: UIViewController {
     }
 
     private func makeControls() {
-        func number(_ f: UITextField, _ name: String, _ changed: @escaping (Double) -> Void) {
+        /// In the units chosen, or always in millimetres.
+        func number(_ f: UITextField, _ name: String, alwaysMillimetres: Bool = false, _ changed: @escaping (Double) -> Void) {
             f.borderStyle = .roundedRect
             f.keyboardType = .numbersAndPunctuation
             f.returnKeyType = .done
@@ -220,7 +227,8 @@ final class SignaturesViewController: UIViewController {
             f.accessibilityLabel = name
             f.widthAnchor.constraint(equalToConstant: 76).isActive = true
             f.addAction(UIAction { [weak self, weak f] _ in
-                guard let self = self, let v = SignatureOptions.points(f?.text ?? "", millimetres: self.millimetres) else { return }
+                guard let self = self,
+                      let v = SignatureOptions.points(f?.text ?? "", millimetres: alwaysMillimetres || self.millimetres) else { return }
                 changed(v)
             }, for: .editingChanged)
             // Back to what is in use, if it can't be read.
@@ -229,9 +237,13 @@ final class SignaturesViewController: UIViewController {
         }
         number(widthField, "Sheet width") { [weak self] v in if v >= 36 && v <= 14400 { self?.options.customWidth = v } }
         number(heightField, "Sheet height") { [weak self] v in if v >= 36 && v <= 14400 { self?.options.customHeight = v } }
-        number(creepField, "Creep for each sheet") { [weak self] v in if v >= 0 && v <= 36 { self?.options.creepPerSheet = v } }
-        number(shiftXField, "Move the backs right") { [weak self] v in if abs(v) <= 144 { self?.options.backShiftX = v } }
-        number(shiftYField, "Move the backs up") { [weak self] v in if abs(v) <= 144 { self?.options.backShiftY = v } }
+        number(creepField, "Creep per sheet") { [weak self] v in if v >= 0 && v <= 36 { self?.options.creepPerSheet = v } }
+        number(offsetXField, "Duplex offset X, millimetres", alwaysMillimetres: true) { [weak self] v in
+            if abs(v) <= 144 { self?.options.duplexOffsetX = v }
+        }
+        number(offsetYField, "Duplex offset Y, millimetres", alwaysMillimetres: true) { [weak self] v in
+            if abs(v) <= 144 { self?.options.duplexOffsetY = v }
+        }
         number(percentField, "Per cent of the notebook's size") { _ in }
         percentField.addAction(UIAction { [weak self] _ in
             guard let self = self, let v = Double((self.percentField.text ?? "").replacingOccurrences(of: ",", with: ".")),
@@ -248,12 +260,12 @@ final class SignaturesViewController: UIViewController {
         menu(pagesButton, "Pages in a signature")
         menu(paperButton, "Paper")
 
-        for (s, name) in [(fillSwitch, "Fill the sheet"), (paperSwitch, "Print the notebook's paper"), (cropSwitch, "Crop marks"),
-                          (foldSwitch, "Fold marks"), (labelSwitch, "Sheet labels"), (creepSwitch, "Creep")] {
+        for (s, name) in [(fillSwitch, "Fill the sheet"), (textureSwitch, "Background texture"), (cropSwitch, "Crop marks"),
+                          (foldSwitch, "Fold marks"), (labelSwitch, "Sheet labels"), (creepSwitch, "Creep compensation")] {
             s.accessibilityLabel = name
         }
         fillSwitch.addAction(UIAction { [weak self] _ in self.map { $0.options.fillSheet = $0.fillSwitch.isOn } }, for: .valueChanged)
-        paperSwitch.addAction(UIAction { [weak self] _ in self.map { $0.options.printsPaper = $0.paperSwitch.isOn } }, for: .valueChanged)
+        textureSwitch.addAction(UIAction { [weak self] _ in self.map { $0.options.backgroundTexture = $0.textureSwitch.isOn } }, for: .valueChanged)
         cropSwitch.addAction(UIAction { [weak self] _ in self.map { $0.options.cropMarks = $0.cropSwitch.isOn } }, for: .valueChanged)
         foldSwitch.addAction(UIAction { [weak self] _ in self.map { $0.options.foldMarks = $0.foldSwitch.isOn } }, for: .valueChanged)
         labelSwitch.addAction(UIAction { [weak self] _ in self.map { $0.options.labels = $0.labelSwitch.isOn } }, for: .valueChanged)
@@ -266,7 +278,7 @@ final class SignaturesViewController: UIViewController {
             self.millimetres = self.unitControl.selectedSegmentIndex == 1
             UserDefaults.standard.set(self.millimetres, forKey: Self.millimetresKey)
             self.showOptions()
-            self.showNotes()
+            self.showWarning()
         }, for: .valueChanged)
         orientationControl.accessibilityLabel = "Sheet"
         orientationControl.addAction(UIAction { [weak self] _ in
@@ -278,10 +290,10 @@ final class SignaturesViewController: UIViewController {
             guard let self = self else { return }
             self.options.sizing = SignatureOptions.Sizing(rawValue: self.sizingControl.selectedSegmentIndex) ?? .actual
         }, for: .valueChanged)
-        turnControl.accessibilityLabel = "Printer turns the sheet on"
-        turnControl.addAction(UIAction { [weak self] _ in
+        flipControl.accessibilityLabel = "Flip on"
+        flipControl.addAction(UIAction { [weak self] _ in
             guard let self = self else { return }
-            let edge = SignatureOptions.Edge(rawValue: self.turnControl.selectedSegmentIndex) ?? .short
+            let edge = SignatureOptions.Edge(rawValue: self.flipControl.selectedSegmentIndex) ?? .short
             // The usual edge follows the sheet when it is turned.
             self.options.turnEdge = edge == self.layout.naturalEdge ? nil : edge
         }, for: .valueChanged)
@@ -302,13 +314,9 @@ final class SignaturesViewController: UIViewController {
             unitLabels.append(l)
             return l
         }
-        /// A name at the left, its controls at the right, and what it does
-        /// under the name.
-        func row(_ name: String, _ note: String? = nil, _ controls: UIView...) -> UIView {
-            let words = UIStackView(arrangedSubviews: [label(name, .body, .label)])
-            words.axis = .vertical
-            words.spacing = 2
-            if let n = note { words.addArrangedSubview(label(n, .footnote, .secondaryLabel)) }
+        /// A name at the left, its controls at the right.
+        func row(_ name: String, _ controls: UIView...) -> UIView {
+            let words = label(name, .body, .label)
             words.setContentHuggingPriority(.defaultLow, for: .horizontal)
             for c in controls {
                 c.setContentHuggingPriority(.required, for: .horizontal)
@@ -329,30 +337,34 @@ final class SignaturesViewController: UIViewController {
         form.axis = .vertical
         form.spacing = 12
 
-        section("Signatures", [row("Pages in each", nil, pagesButton)])
+        section("Signatures", [row("Pages in each", pagesButton)])
 
-        let custom = row("Width × height", nil, widthField, label("×", .body, .secondaryLabel), heightField, unit())
+        let custom = row("Width × height", widthField, label("×", .body, .secondaryLabel), heightField, unit())
         customRow = custom
-        section("Sheet", [row("Paper", nil, paperButton, unitControl), custom, orientationControl])
+        section("Sheet", [row("Paper", paperButton, unitControl), custom, orientationControl])
 
-        let percent = row("Per cent of the notebook's size", nil, percentField)
+        let percent = row("Per cent of the notebook's size", percentField)
         percentRow = percent
-        let fill = row("Fill the sheet", "As many spreads as fit, to cut apart.", fillSwitch)
+        let fill = row("Fill the sheet", fillSwitch)
         fillRow = fill
-        section("Pages", [sizingControl, percent, fill,
-                          row("Notebook's paper", "Off, only the marks print, over white. The preview shows the paper either way.", paperSwitch)])
+        section("Pages", [sizingControl, percent, fill, row("Background texture", textureSwitch)])
 
-        section("Marks", [row("Crop marks", nil, cropSwitch), row("Fold marks", nil, foldSwitch),
-                          row("Sheet labels", "Signature, sheet and side, outside the crop.", labelSwitch)])
+        section("Marks", [row("Crop marks", cropSwitch), row("Fold marks", foldSwitch), row("Sheet labels", labelSwitch)])
 
-        let each = row("For each sheet", "About its thickness: 0.1 mm or 0.004 in for 80 gsm (20 lb) paper.", creepField, unit())
+        let each = row("Per sheet", creepField, unit())
         creepRow = each
-        section("Creep", [row("Make up for creep", "Folded inside one another, a signature's inner sheets stand out past the outer ones. "
-                              + "This makes each a little narrower.", creepSwitch), each])
+        section("Creep", [row("Creep compensation", creepSwitch), each])
 
-        section("Printer", [label("It turns the sheet over on its", .body, .label), turnControl,
-                            row("Move the backs right", "If they don't lie over the fronts.", shiftXField, unit()),
-                            row("and up", nil, shiftYField, unit())])
+        // As printfold has it, and in millimetres whatever the units.
+        func offset(_ axis: String, _ field: UITextField) -> UIView {
+            let r = UIStackView(arrangedSubviews: [label(axis, .body, .label), field, label("mm", .body, .secondaryLabel)])
+            r.spacing = 8
+            r.alignment = .center
+            return r
+        }
+        let offsets = UIStackView(arrangedSubviews: [offset("X", offsetXField), offset("Y", offsetYField), UIView()])
+        offsets.spacing = 24
+        section("Printer", [row("Flip on", flipControl), label("Duplex offset", .body, .label), offsets])
     }
 
     // MARK: Options
@@ -366,11 +378,11 @@ final class SignaturesViewController: UIViewController {
         percentRow?.isHidden = options.sizing != .percent
         fillRow?.isHidden = options.sizing == .fit
         creepRow?.isHidden = !options.creep
-        turnControl.selectedSegmentIndex = layout.turnEdge.rawValue
+        flipControl.selectedSegmentIndex = layout.turnEdge.rawValue
         updateMenus()
         navigationItem.rightBarButtonItem?.isEnabled = layout.fits && exporter == nil
         showSide()
-        showNotes()
+        showWarning()
     }
 
     /// Every control as the options are.
@@ -379,9 +391,9 @@ final class SignaturesViewController: UIViewController {
         for l in unitLabels { l.text = millimetres ? "mm" : "in" }
         orientationControl.selectedSegmentIndex = options.orientation.rawValue
         sizingControl.selectedSegmentIndex = options.sizing.rawValue
-        turnControl.selectedSegmentIndex = layout.turnEdge.rawValue
+        flipControl.selectedSegmentIndex = layout.turnEdge.rawValue
         fillSwitch.isOn = options.fillSheet
-        paperSwitch.isOn = options.printsPaper
+        textureSwitch.isOn = options.backgroundTexture
         cropSwitch.isOn = options.cropMarks
         foldSwitch.isOn = options.foldMarks
         labelSwitch.isOn = options.labels
@@ -391,14 +403,14 @@ final class SignaturesViewController: UIViewController {
     }
 
     private func showNumbers() {
-        func show(_ f: UITextField, _ v: Double) {
-            if !f.isFirstResponder { f.text = SignatureOptions.number(v, millimetres: millimetres) }
+        func show(_ f: UITextField, _ v: Double, alwaysMillimetres: Bool = false) {
+            if !f.isFirstResponder { f.text = SignatureOptions.number(v, millimetres: alwaysMillimetres || millimetres) }
         }
         show(widthField, options.customWidth)
         show(heightField, options.customHeight)
         show(creepField, options.creepPerSheet)
-        show(shiftXField, options.backShiftX)
-        show(shiftYField, options.backShiftY)
+        show(offsetXField, options.duplexOffsetX, alwaysMillimetres: true)
+        show(offsetYField, options.duplexOffsetY, alwaysMillimetres: true)
         if !percentField.isFirstResponder { percentField.text = String(format: "%g", options.percent) }
     }
 
@@ -429,22 +441,54 @@ final class SignaturesViewController: UIViewController {
 
     private func showSide() {
         let back = shown % 2 == 1
-        preview.printsPaper = options.printsPaper
+        preview.showsPaper = options.backgroundTexture
         preview.show(layout.side(shown / 2, back: back), of: layout)
         sideLabel.text = "Sheet \(shown / 2 + 1) of \(layout.sheetCount), \(back ? "back" : "front")"
-        preview.accessibilityLabel = sideLabel.text
+        preview.accessibilityLabel = "\(sideLabel.text ?? ""), flips on the \(layout.turnEdge == .long ? "long" : "short") edge"
         backButton.isEnabled = shown > 0
         forwardButton.isEnabled = shown < layout.sheetCount * 2 - 1
     }
 
-    private func showNotes() {
-        let text = NSMutableAttributedString(string: "")
-        let font = UIFont.preferredFont(forTextStyle: .footnote)
-        for n in layout.notes(millimetres: millimetres) {
-            text.append(NSAttributedString(string: (text.length == 0 ? "" : "\n") + n.text,
-                                           attributes: [.font: font, .foregroundColor: n.isWarning ? UIColor.systemRed : UIColor.secondaryLabel]))
+    private func showWarning() {
+        warningLabel.text = layout.warning(millimetres: millimetres)
+        warningLabel.isHidden = warningLabel.text == nil || exporter != nil || isPreparing
+    }
+
+    /// A spread's picture as it will print: with its paper, or without
+    /// (nil, for now, while that is made).
+    private func picture(_ k: Int) -> UIImage? {
+        if options.backgroundTexture { return thumbnail(k) }
+        if let m = bareMarks[k] { return m }
+        guard k < notebook.pages.count, lifting[k] == nil else { return nil }
+        lifts += 1
+        let number = lifts
+        lifting[k] = number
+        library.thumbnailAndPaper(notebook.pages[k]) { image, paper in
+            // An empty one if there is none, so it isn't asked for again.
+            let marks = image.map { i in paper.flatMap { Self.withoutPaper(i, $0) } ?? i } ?? UIImage()
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, self.lifting[k] == number else { return }
+                self.lifting[k] = nil
+                self.bareMarks[k] = marks
+                self.preview.setNeedsDisplay()
+            }
         }
-        notesLabel.attributedText = text
+        return nil
+    }
+
+    private static func withoutPaper(_ image: UIImage, _ surface: SurfaceKind) -> UIImage? {
+        guard let cg = image.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let c = CGContext(data: nil, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                                space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        c.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        guard let pixels = c.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        PaperPresets.paperColor(surface).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        let pattern = surface.asCustom.pattern
+        PaperLift(paper: SIMD3(Float(red), Float(green), Float(blue)),
+                  pattern: pattern == .none ? .none : pattern == .dot ? .dots : .lines, dark: surface.dark)
+            .lift(pixels, count: cg.width * cg.height)
+        return c.makeImage().map { UIImage(cgImage: $0) }
     }
 
     /// A spread's picture as the notebook's page strip has it.
@@ -460,6 +504,8 @@ final class SignaturesViewController: UIViewController {
     func pictureChanged(_ page: UUID) {
         guard let k = notebook.pages.firstIndex(of: page) else { return }
         thumbnails[k] = nil
+        bareMarks[k] = nil
+        lifting[k] = nil
         missing.remove(k)
         preview.setNeedsDisplay()
     }
@@ -540,7 +586,7 @@ final class SignaturesViewController: UIViewController {
     private func showExporting(_ on: Bool) {
         form.isUserInteractionEnabled = !on
         form.alpha = on ? 0.4 : 1
-        notesLabel.isHidden = on
+        showWarning()
         progressRow.isHidden = !on
         navigationItem.rightBarButtonItem?.isEnabled = !on && layout.fits
         // Not swiped away with the export under way.
@@ -566,9 +612,12 @@ final class SignaturesViewController: UIViewController {
 private final class SheetPreview: UIView {
     /// A spread's picture, by its place in the notebook from 0.
     var picture: ((Int) -> UIImage?)?
-    var printsPaper = true
+    var showsPaper = false
     private var side: SignatureLayout.Side?
     private var sheet = CGSize(width: 612, height: 792)
+    /// The sheet's edges that are named: one short and one long, one of
+    /// them the one the printer flips it on.
+    private var edges: [(edge: SignatureLayout.SheetEdge, kind: SignatureOptions.Edge, flips: Bool)] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -581,11 +630,21 @@ private final class SheetPreview: UIView {
     func show(_ side: SignatureLayout.Side, of layout: SignatureLayout) {
         self.side = side
         sheet = layout.sheet
+        let flips = layout.turningEdge(back: side.isBack)
+        let named: [SignatureLayout.SheetEdge] = side.isBack ? [.right, .bottom] : [.left, .top]
+        edges = named.map { ($0, layout.kind(of: $0), $0 == flips) }
+        setNeedsDisplay()
+    }
+
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
         setNeedsDisplay()
     }
 
     override func draw(_ rect: CGRect) {
-        let box = bounds.insetBy(dx: 10, dy: 10)
+        // Room for the edges' names on every side, so the sheet stays put
+        // from its front to its back.
+        let box = bounds.insetBy(dx: 26, dy: 26)
         guard let side = side, let c = UIGraphicsGetCurrentContext(), box.width > 0, box.height > 0,
               sheet.width > 0, sheet.height > 0 else { return }
         let s = min(box.width / sheet.width, box.height / sheet.height)
@@ -622,7 +681,7 @@ private final class SheetPreview: UIView {
                 c.restoreGState()
                 hasPicture = true
             } else {
-                c.setFillColor(gray: printsPaper ? 0.96 : 1, alpha: 1)
+                c.setFillColor(gray: showsPaper ? 0.96 : 1, alpha: 1)
                 c.fill(r)
             }
             c.setStrokeColor(gray: 0.75, alpha: 1)
@@ -642,6 +701,47 @@ private final class SheetPreview: UIView {
             let text = l.text as NSString
             text.draw(at: CGPoint(x: at.x, y: at.y - text.size(withAttributes: small).height * 0.8), withAttributes: small)
         }
+        c.restoreGState()
+        for e in edges { drawEdge(e.edge, e.kind, flips: e.flips, of: paper, in: c) }
+    }
+
+    /// An edge's name, along it outside the sheet, and a bar down the one
+    /// the printer flips the sheet on.
+    private func drawEdge(_ edge: SignatureLayout.SheetEdge, _ kind: SignatureOptions.Edge, flips: Bool, of paper: CGRect, in c: CGContext) {
+        let text = (flips ? (kind == .long ? "Flip on long edge" : "Flip on short edge")
+                          : (kind == .long ? "Long edge" : "Short edge")) as NSString
+        let color: UIColor = flips ? tintColor : .secondaryLabel
+        let style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 12, weight: flips ? .semibold : .regular),
+                                                    .foregroundColor: color]
+        let size = text.size(withAttributes: style)
+        let bar: CGFloat = 3, out = bar + 3 + size.height / 2
+        let strip: CGRect, middle: CGPoint, turn: CGFloat
+        switch edge {
+        case .left:
+            strip = CGRect(x: paper.minX - bar, y: paper.minY, width: bar, height: paper.height)
+            middle = CGPoint(x: paper.minX - out, y: paper.midY)
+            turn = -.pi / 2
+        case .right:
+            strip = CGRect(x: paper.maxX, y: paper.minY, width: bar, height: paper.height)
+            middle = CGPoint(x: paper.maxX + out, y: paper.midY)
+            turn = .pi / 2
+        case .top:
+            strip = CGRect(x: paper.minX, y: paper.minY - bar, width: paper.width, height: bar)
+            middle = CGPoint(x: paper.midX, y: paper.minY - out)
+            turn = 0
+        case .bottom:
+            strip = CGRect(x: paper.minX, y: paper.maxY, width: paper.width, height: bar)
+            middle = CGPoint(x: paper.midX, y: paper.maxY + out)
+            turn = 0
+        }
+        c.saveGState()
+        if flips {
+            c.setFillColor(color.cgColor)
+            c.fill(strip)
+        }
+        c.translateBy(x: middle.x, y: middle.y)
+        c.rotate(by: turn)
+        text.draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2), withAttributes: style)
         c.restoreGState()
     }
 

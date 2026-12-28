@@ -70,7 +70,7 @@ final class SignatureExporter {
         let safe = notebook.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safe.isEmpty ? "Notebook" : safe) signatures.pdf")
         steps = pages.indices.map { Step.spread($0) }
-        if layout.options.printsPaper && !pages.isEmpty { steps += [.bare(last: false), .bare(last: true)] }
+        if layout.options.backgroundTexture && !pages.isEmpty { steps += [.bare(last: false), .bare(last: true)] }
     }
 
     deinit {
@@ -197,7 +197,7 @@ final class SignatureExporter {
         guard !asked, !renderer.hasPendingLoad, !renderer.isRedrawing else { return }
         asked = true
         let turn = self.turn
-        renderer.pixels(clear: !layout.options.printsPaper) { [weak self] pixels, w, h in
+        renderer.pixels(clear: !layout.options.backgroundTexture) { [weak self] pixels, w, h in
             let halves = pixels.flatMap { ImageExport.encodeHalves($0.contents(), width: w, height: h) }
             DispatchQueue.main.async { self?.store(halves, turn: turn) }
         }

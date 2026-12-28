@@ -81,14 +81,15 @@ struct SignatureOptions: Codable, Equatable {
     /// `creepPerSheet` a page, about a sheet's thickness.
     var creep = false
     var creepPerSheet: Double = 0.1 * SignatureOptions.millimetre
-    /// The notebook's own paper under the marks; off, the marks alone.
-    var printsPaper = true
+    /// The notebook's own paper (its grain, tint and pattern) under the
+    /// marks; off, the marks alone, over white.
+    var backgroundTexture = false
     /// Nil: the edge that leaves the backs the same way up as the fronts.
     var turnEdge: Edge?
-    /// The backs moved to lie over the fronts, on a printer that sets them
-    /// off: right and up, looking at a back with its pages upright.
-    var backShiftX: Double = 0
-    var backShiftY: Double = 0
+    /// The fronts moved right and up, on a printer that doesn't lay the two
+    /// sides over each other. As in printfold, so its figures do here.
+    var duplexOffsetX: Double = 0
+    var duplexOffsetY: Double = 0
 
     /// The sheet, held upright.
     var sheetSize: CGSize {
@@ -96,14 +97,42 @@ struct SignatureOptions: Codable, Equatable {
     }
 }
 
+extension SignatureOptions {
+    /// Options kept by an earlier version lack some and have others: those
+    /// known are read, the rest are as they start.
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func read<T: Decodable>(_ key: CodingKeys, _ value: inout T) {
+            if let v = (try? c.decodeIfPresent(T.self, forKey: key)) ?? nil { value = v }
+        }
+        read(.pagesPerSignature, &pagesPerSignature)
+        read(.paper, &paper)
+        read(.customWidth, &customWidth)
+        read(.customHeight, &customHeight)
+        read(.orientation, &orientation)
+        read(.sizing, &sizing)
+        read(.percent, &percent)
+        read(.fillSheet, &fillSheet)
+        read(.cropMarks, &cropMarks)
+        read(.foldMarks, &foldMarks)
+        read(.labels, &labels)
+        read(.creep, &creep)
+        read(.creepPerSheet, &creepPerSheet)
+        read(.backgroundTexture, &backgroundTexture)
+        turnEdge = (try? c.decodeIfPresent(Edge.self, forKey: .turnEdge)) ?? nil
+        read(.duplexOffsetX, &duplexOffsetX)
+        read(.duplexOffsetY, &duplexOffsetY)
+    }
+}
+
 struct SignatureLayout {
-    /// What is bound: a notebook's name, how many spreads it has, its
-    /// folded page as it was made, and that page's width in pixels.
+    /// What is bound: a notebook's name, how many spreads it has, and its
+    /// folded page as it was made.
     struct Book: Equatable {
         var name: String
         var spreads: Int
         var page: CGSize
-        var pixels: Int
     }
 
     /// What a page of the book shows: half a spread, or bare paper (the
@@ -154,8 +183,9 @@ struct SignatureLayout {
         var pages: [Placed] = []
         var marks: [Mark] = []
         var labels: [Label] = []
-        /// The whole side is turned half round on its sheet, after `shift`.
+        /// The whole side is turned half round on its sheet.
         var turned = false
+        /// The whole side is moved by this.
         var shift = CGPoint.zero
     }
 
@@ -278,16 +308,24 @@ struct SignatureLayout {
     var naturalEdge: SignatureOptions.Edge { isLandscape ? .short : .long }
     var turnEdge: SignatureOptions.Edge { options.turnEdge ?? naturalEdge }
 
+    /// A sheet's edges, as one of its sides is looked at.
+    enum SheetEdge { case left, top, right, bottom }
+
+    /// The edge that stays put when the printer turns the sheet over: a
+    /// front's left or top one, which is its back's right or bottom one.
+    func turningEdge(back: Bool) -> SheetEdge {
+        turnEdge == naturalEdge ? (back ? .right : .left) : (back ? .bottom : .top)
+    }
+
+    /// Which edge a side of the sheet is (a square's upright ones are long).
+    func kind(of edge: SheetEdge) -> SignatureOptions.Edge {
+        edge == .left || edge == .right ? (isLandscape ? .short : .long) : (isLandscape ? .long : .short)
+    }
+
     /// How much narrower a page of the sheet `nest` in from the outside is.
     func creep(_ nest: Int) -> CGFloat {
         options.creep ? min(CGFloat(nest) * max(CGFloat(options.creepPerSheet), 0), page.width / 2) : 0
     }
-
-    /// The most a page is narrowed.
-    var largestCreep: CGFloat { creep((signatures.max() ?? 4) / 4 - 1) }
-
-    /// Dots of the drawing to an inch of paper.
-    var pixelsPerInch: Double { page.width > 0 ? Double(book.pixels) / Double(page.width) * 72 : 0 }
 
     /// Room for marks at the sheet's edges: across, and up and down.
     private var room: CGPoint {
@@ -336,7 +374,8 @@ struct SignatureLayout {
         var side = Side(isBack: back)
         if back {
             side.turned = turnEdge != naturalEdge
-            side.shift = CGPoint(x: options.backShiftX, y: options.backShiftY)
+        } else {
+            side.shift = CGPoint(x: options.duplexOffsetX, y: options.duplexOffsetY)
         }
         let gap = Self.gap(options)
         let room = self.room
@@ -439,56 +478,17 @@ extension SignatureOptions {
 }
 
 extension SignatureLayout {
-    struct Note: Equatable {
-        var text: String
-        var isWarning = false
-    }
-
-    private static func count(_ n: Int, _ one: String) -> String { "\(n) \(one)\(n == 1 ? "" : "s")" }
-
-    /// The book, the printing and the binding in a few lines, warnings
-    /// first.
-    func notes(millimetres: Bool) -> [Note] {
-        var out: [Note] = []
-        let paper = options.paper == .custom ? SignatureOptions.size(sheet, millimetres: millimetres) + " paper" : options.paper.name
-        let open = CGSize(width: 2 * page.width, height: page.height)
+    /// What will go wrong on paper, if anything.
+    func warning(millimetres: Bool) -> String? {
         if !fits {
-            out.append(Note(text: "The open pages are \(SignatureOptions.size(open, millimetres: millimetres)) and don't fit \(paper). "
-                            + "Choose a larger sheet, or Fit.", isWarning: true))
-        } else if isTight {
-            out.append(Note(text: "The pages come within \(SignatureOptions.number(12, millimetres: millimetres)) "
-                            + "\(millimetres ? "mm" : "in") of the sheet's edge, where many printers can't print.", isWarning: true))
-        } else if marksAreCut {
-            out.append(Note(text: "There isn't room round the pages for all the marks.", isWarning: true))
+            let open = CGSize(width: 2 * page.width, height: page.height)
+            let paper = options.paper == .custom ? "a \(SignatureOptions.size(sheet, millimetres: millimetres)) sheet" : options.paper.name
+            return "The open pages are \(SignatureOptions.size(open, millimetres: millimetres)), too large for \(paper)."
         }
-        let blank = pageCount - 2 * book.spreads - 1
-        out.append(Note(text: "\(Self.count(book.spreads, "spread")) \(book.spreads == 1 ? "makes" : "make") a book of \(pageCount) pages. "
-                        + "The first and \(blank == 1 ? "last are" : "last \(blank) are") blank, so every spread opens as it was drawn."))
-        if signatures.count == 1 {
-            out.append(Note(text: "1 signature of \(Self.count(folios.count, "folded sheet"))."))
-        } else if let last = signatures.last, last != signatures[0] {
-            let full = signatures.count - 1
-            out.append(Note(text: "\(signatures.count) signatures: \(full) of \(signatures[0]) pages and "
-                            + "\(full == 1 ? "one" : "the last") of \(last)."))
-        } else {
-            out.append(Note(text: "\(signatures.count) signatures of \(signatures[0]) pages."))
+        if isTight {
+            return "The pages come within \(SignatureOptions.number(12, millimetres: millimetres)) \(millimetres ? "mm" : "in") "
+                + "of the sheet's edge, where many printers can't print."
         }
-        out.append(Note(text: "\(Self.count(sheetCount, "sheet")) of \(paper), \(isLandscape ? "landscape" : "portrait"). "
-                        + "Each folded page is \(SignatureOptions.size(page, millimetres: millimetres)) at "
-                        + "\(Int(pixelsPerInch.rounded())) pixels to the inch."))
-        if spreadsPerSheet > 1 && folios.count > 1 {
-            // Creep moves the marks from sheet to sheet, so a stack has no
-            // one line to cut along.
-            let cut = sheetCount == 1 ? "Cut the sheet apart, then put the pieces together"
-                : largestCreep > 0 ? "Cut each sheet at its own marks and pile the pieces up by place, then put the piles together"
-                : "Cut the sheets as one stack, then put the piles together"
-            out.append(Note(text: cut + ": along each row, from the top."))
-        }
-        if largestCreep > 0 {
-            out.append(Note(text: "The inside pages are narrower by up to \(SignatureOptions.number(Double(largestCreep), millimetres: millimetres)) "
-                            + "\(millimetres ? "mm" : "in"), so the edges lie flush once folded."))
-        }
-        out.append(Note(text: "Print at actual size on both sides, turning on the \(turnEdge == .long ? "long" : "short") edge."))
-        return out
+        return marksAreCut ? "There isn't room round the pages for all the marks." : nil
     }
 }

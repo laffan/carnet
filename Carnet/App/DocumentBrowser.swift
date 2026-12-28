@@ -648,7 +648,6 @@ final class DocumentBrowserViewController: UIViewController, UIContextMenuIntera
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self, weak v] _ in
                 guard let v = v else { return nil }
                 let signatures = UIAction(title: "Signatures (PDF)…") { _ in self?.onSignatures?(n.id) }
-                signatures.subtitle = "To print and bind"
                 let export = UIMenu(title: "Export", image: UIImage(systemName: "square.and.arrow.up"), children: [signatures])
                 return UIMenu(children: [
                     UIAction(title: "View Info", image: UIImage(systemName: "info.circle")) { _ in

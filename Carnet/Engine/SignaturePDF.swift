@@ -44,8 +44,8 @@ final class SignaturePDF {
     private func content(_ side: SignatureLayout.Side) -> Data {
         let t = PDFFile.text
         var s = ""
-        if side.turned { s += "-1 0 0 -1 \(t(layout.sheet.width)) \(t(layout.sheet.height)) cm\n" }
         if side.shift != .zero { s += "1 0 0 1 \(t(side.shift.x)) \(t(side.shift.y)) cm\n" }
+        if side.turned { s += "-1 0 0 -1 \(t(layout.sheet.width)) \(t(layout.sheet.height)) cm\n" }
         for p in side.pages {
             guard let n = pictures[p.picture] else { continue }
             s += "q \(t(p.rect.width)) 0 0 \(t(p.rect.height)) \(t(p.rect.minX)) \(t(p.rect.minY)) cm /I\(n) Do Q\n"

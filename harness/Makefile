@@ -132,7 +132,8 @@ cover: $(BUILD)/cover_preview
 # A notebook's signatures: every layout printed, cut, folded and read
 # through, and the PDF's structure. The sample PDFs want Python's Pillow
 # for their numbered pages; the test itself needs only Swift.
-SIGNATURE_SRC := ../Carnet/Engine/Signatures.swift ../Carnet/Engine/PDFFile.swift ../Carnet/Engine/SignaturePDF.swift
+SIGNATURE_SRC := ../Carnet/Engine/Signatures.swift ../Carnet/Engine/PDFFile.swift ../Carnet/Engine/SignaturePDF.swift \
+                 ../Carnet/Engine/PaperLift.swift
 
 $(BUILD)/signature_test: signature_test/main.swift $(SIGNATURE_SRC) | $(BUILD)
 	$(SWIFTC) -O $(SIGNATURE_SRC) signature_test/main.swift -o $@

@@ -1,7 +1,8 @@
 // Folds what Signatures.swift lays out. Every sheet is cut, stacked, folded
 // and nested the way the printed one is, and the book read through: its
 // pages must come in order, each on the back of the right one, whatever the
-// signature, paper, turn or creep. Then the PDF's structure. With a folder
+// signature, paper, turn or creep. Then the PDF's structure, and the paper
+// taken out of the preview's pictures. With a folder
 // of page pictures (first.jpg and last.jpg for the bare pages, and
 // <spread>L.jpg and <spread>R.jpg from 0), also writes sample PDFs into it.
 import Foundation
@@ -27,9 +28,10 @@ struct Printed {
 func onPaper(_ l: Layout, _ side: Layout.Side, turnedOn edge: SignatureOptions.Edge) -> [Printed] {
     let w = l.sheet.width, h = l.sheet.height
     return side.pages.map { p in
-        var r = p.rect.offsetBy(dx: side.shift.x, dy: side.shift.y)
+        var r = p.rect
         var up: CGFloat = 1
         if side.turned { r = CGRect(x: w - r.maxX, y: h - r.maxY, width: r.width, height: r.height); up = -up }
+        r = r.offsetBy(dx: side.shift.x, dy: side.shift.y)
         if side.isBack {
             // The long edge of a tall sheet, or the short one of a wide
             // one, stands upright: the sheet turns like a page. The other
@@ -163,7 +165,7 @@ let shapes: [(String, CGSize)] = [("3 × 5 in", CGSize(width: 216, height: 360))
                                   ("2 × 2 in", CGSize(width: 144, height: 144)), ("8.5 × 11 in", CGSize(width: 612, height: 792))]
 for (shape, page) in shapes {
     for spreads in [0, 1, 2, 3, 7, 8, 15, 22] {
-        let book = Layout.Book(name: "Test", spreads: spreads, page: page, pixels: 900)
+        let book = Layout.Book(name: "Test", spreads: spreads, page: page)
         for size in SignatureOptions.signatureSizes {
             for variant in 0..<12 {
                 var o = SignatureOptions()
@@ -187,17 +189,16 @@ print("\(layouts) layouts folded")
 // Known cases, worked by hand.
 do {
     var o = SignatureOptions()
-    let book = Layout.Book(name: "", spreads: 7, page: CGSize(width: 216, height: 360), pixels: 900)
+    let book = Layout.Book(name: "", spreads: 7, page: CGSize(width: 216, height: 360))
     var l = Layout(options: o, book: book)
     check(l.pageCount == 16 && l.signatures == [16] && l.sheetCount == 4, "7 spreads: one signature of 16 on 4 sheets")
     check(l.folios[0].front == .init(left: 16, right: 1) && l.folios[0].back == .init(left: 2, right: 15), "outside sheet: 16 1, 2 15")
     check(l.folios[3].front == .init(left: 10, right: 7) && l.folios[3].back == .init(left: 8, right: 9), "inside sheet: 10 7, 8 9")
     check(l.sheet == CGSize(width: 792, height: 612) && l.turnEdge == .short, "a 6 × 5 in spread on Letter turned sideways, the way with more room round it")
-    check(abs(l.pixelsPerInch - 300) < 0.01, "300 pixels an inch")
     check(l.side(0, back: false).labels.map(\.text) == ["signature 1 of 1 · sheet 1 of 4 · front"], "the outside sheet's label")
-    check(Layout(options: o, book: .init(name: "Été", spreads: 7, page: book.page, pixels: 900)).side(3, back: true).labels.map(\.text)
+    check(Layout(options: o, book: .init(name: "Été", spreads: 7, page: book.page)).side(3, back: true).labels.map(\.text)
           == ["Été · signature 1 of 1 · sheet 4 of 4 · back"], "a label with the notebook's name")
-    check(Layout(options: o, book: .init(name: "手帳", spreads: 7, page: book.page, pixels: 900)).side(3, back: true).labels.map(\.text)
+    check(Layout(options: o, book: .init(name: "手帳", spreads: 7, page: book.page)).side(3, back: true).labels.map(\.text)
           == ["signature 1 of 1 · sheet 4 of 4 · back"], "a name the font can't write is left out")
     o.fillSheet = true
     l = Layout(options: o, book: book)
@@ -208,19 +209,53 @@ do {
     o = SignatureOptions()
     o.creep = true
     l = Layout(options: o, book: book)
-    check(close(l.largestCreep, 3 * 0.1 * 72 / 25.4), "the inside sheet of four is three sheets' thickness narrower")
-    let letter = Layout.Book(name: "", spreads: 3, page: CGSize(width: 612, height: 792), pixels: 2550)
+    check(close(l.creep(3), 3 * 0.1 * 72 / 25.4), "the inside sheet of four is three sheets' thickness narrower")
+    let letter = Layout.Book(name: "", spreads: 3, page: CGSize(width: 612, height: 792))
     l = Layout(options: SignatureOptions(), book: letter)
     check(!l.fits, "a Letter page's spread is too large for Letter")
-    check(l.notes(millimetres: false).first?.isWarning == true, "and it says so")
+    check(l.warning(millimetres: false) == "The open pages are 17 × 11 in, too large for Letter.", "and it says so")
     var f = SignatureOptions()
     f.sizing = .fit
     l = Layout(options: f, book: letter)
-    check(l.fits && l.isLandscape && !l.marksAreCut && !l.isTight, "fitted, it goes on sideways with its marks")
+    check(l.fits && l.isLandscape && !l.marksAreCut && !l.isTight && l.warning(millimetres: false) == nil,
+          "fitted, it goes on sideways with its marks")
     f = SignatureOptions()
     f.paper = .tabloid
     l = Layout(options: f, book: letter)
     check(l.fits && l.marksAreCut && l.isTight, "on Tabloid it fits exactly, without room for marks")
+    // The edge kept still as the sheet turns is the same one on both sides.
+    for (paper, orientation) in [(SignatureOptions.Paper.letter, SignatureOptions.Orientation.portrait), (.letter, .landscape)] {
+        for edge in [SignatureOptions.Edge.short, .long] {
+            var e = SignatureOptions()
+            e.paper = paper
+            e.orientation = orientation
+            e.turnEdge = edge
+            let l = Layout(options: e, book: book)
+            let front = l.turningEdge(back: false), behind = l.turningEdge(back: true)
+            check(l.kind(of: front) == edge && l.kind(of: behind) == edge, "the edge shown is the one chosen")
+            // A strip along the back's, turned over, lies along the front's.
+            let w = l.sheet.width, h = l.sheet.height
+            var side = l.side(0, back: true)
+            side.turned = false
+            side.pages = [.init(page: 0, picture: .blank(last: false, right: true),
+                                rect: behind == .right ? CGRect(x: w - 5, y: 0, width: 5, height: h) : CGRect(x: 0, y: 0, width: w, height: 5))]
+            let strip = onPaper(l, side, turnedOn: edge)[0].rect
+            check(front == .left ? close(strip.minX, 0) && close(strip.width, 5) : close(strip.maxY, h) && close(strip.height, 5),
+                  "the edge that stays put is the same on both sides")
+        }
+    }
+    // The duplex offset moves the fronts, right and up, and nothing else.
+    var d = SignatureOptions()
+    let still = Layout(options: d, book: book)
+    d.duplexOffsetX = 3
+    d.duplexOffsetY = 5
+    let moved = Layout(options: d, book: book)
+    check(moved.side(0, back: false).shift == CGPoint(x: 3, y: 5) && moved.side(0, back: true).shift == .zero
+          && moved.side(0, back: false).pages.map(\.rect) == still.side(0, back: false).pages.map(\.rect), "the duplex offset")
+    check(!SignatureOptions().backgroundTexture, "no background texture unless asked for")
+    // Options an earlier version kept: what is known is read.
+    let old = try JSONDecoder().decode(SignatureOptions.self, from: Data(#"{"paper":"a3","printsPaper":true,"pagesPerSignature":8,"backShiftX":4}"#.utf8))
+    check(old.paper == .a3 && old.pagesPerSignature == 8 && !old.backgroundTexture && old.duplexOffsetX == 0 && old.cropMarks, "an earlier version's options")
     // The options come back as saved.
     f.turnEdge = .long
     let back = try JSONDecoder().decode(SignatureOptions.self, from: JSONEncoder().encode(f))
@@ -240,7 +275,7 @@ do {
     check(PDFFile.jpegSize(Data([1, 2, 3, 4, 5, 6])) == nil, "not a JPEG")
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("signatures-\(UUID().uuidString).pdf")
     defer { try? FileManager.default.removeItem(at: url) }
-    let book = Layout.Book(name: "Carnet (à la mode) ✏️", spreads: 5, page: CGSize(width: 216, height: 360), pixels: 900)
+    let book = Layout.Book(name: "Carnet (à la mode) ✏️", spreads: 5, page: CGSize(width: 216, height: 360))
     let l = Layout(options: SignatureOptions(), book: book)
     let pdf = try SignaturePDF(layout: l, url: url, profile: Data(repeating: 7, count: 100))
     for k in 0..<5 { for right in [false, true] { try pdf.add(spot, for: .spread(k, right: right)) } }
@@ -265,13 +300,32 @@ do {
     } catch {}
 }
 
+// The paper taken out of a page's picture for the preview, a pixel at a time.
+do {
+    func lifted(_ px: [UInt8], _ l: PaperLift) -> [UInt8] {
+        var d = px
+        d.withUnsafeMutableBufferPointer { l.lift($0.baseAddress!, count: px.count / 4) }
+        return d
+    }
+    func near(_ a: [UInt8], _ b: [Int], _ by: Int) -> Bool { zip(a, b).allSatisfy { abs(Int($0) - $1) <= by } }
+    let light = PaperLift(paper: SIMD3(0.976, 0.976, 0.966), pattern: .lines, dark: false)
+    let dark = PaperLift(paper: SIMD3(0.145, 0.157, 0.173), pattern: .dots, dark: true)
+    check(lifted([249, 249, 246, 7, 244, 246, 243, 7], light) == [255, 255, 255, 7, 255, 255, 255, 7], "bare paper and its grain go")
+    check(lifted([196, 219, 235, 0, 230, 238, 241, 0], light) == [255, 255, 255, 0, 255, 255, 255, 0], "a ruled line goes")
+    check(near(lifted([0, 0, 0, 0], light), [0, 0, 0, 0], 0), "black stays")
+    check(near(lifted([200, 30, 35, 0], light), [200, 30, 35, 0], 6), "a colour stays")
+    check(lifted([37, 40, 44, 0, 60, 62, 67, 0], dark) == [255, 255, 255, 0, 255, 255, 255, 0], "dark paper and its dots go")
+    check(near(lifted([200, 30, 35, 0], dark), [200, 30, 35, 0], 12), "a colour on dark paper stays")
+    check(near(lifted([255, 255, 255, 0, 150, 150, 150, 0], dark), [255, 255, 255, 0, 255, 255, 255, 0], 3), "white on dark paper is white on white")
+}
+
 if CommandLine.arguments.count > 1 {
     let folder = URL(fileURLWithPath: CommandLine.arguments[1])
     let spreads = (0...).first { !FileManager.default.fileExists(atPath: folder.appendingPathComponent("\($0)L.jpg").path) }!
     func write(_ name: String, _ change: (inout SignatureOptions) -> Void) throws {
         var o = SignatureOptions()
         change(&o)
-        let l = Layout(options: o, book: Layout.Book(name: "Sample", spreads: spreads, page: CGSize(width: 216, height: 360), pixels: 900))
+        let l = Layout(options: o, book: Layout.Book(name: "Sample", spreads: spreads, page: CGSize(width: 216, height: 360)))
         let pdf = try SignaturePDF(layout: l, url: folder.appendingPathComponent(name + ".pdf"), profile: nil)
         for k in 0..<spreads {
             try pdf.add(Data(contentsOf: folder.appendingPathComponent("\(k)L.jpg")), for: .spread(k, right: false))
@@ -283,11 +337,10 @@ if CommandLine.arguments.count > 1 {
         }
         try pdf.finish()
         print("\(name).pdf: \(l.sheetCount) sheets of \(l.columns) × \(l.rows), signatures of \(l.signatures)")
-        for n in l.notes(millimetres: o.paper == .a4) { print("    \(n.isWarning ? "! " : "")\(n.text)") }
     }
     try write("letter") { _ in }
     try write("tabloid") { $0.paper = .tabloid; $0.fillSheet = true; $0.creep = true; $0.creepPerSheet = 3; $0.pagesPerSignature = 12 }
-    try write("a4-turned") { $0.paper = .a4; $0.sizing = .fit; $0.turnEdge = .long; $0.pagesPerSignature = 8; $0.backShiftX = 6 }
+    try write("a4-turned") { $0.paper = .a4; $0.sizing = .fit; $0.turnEdge = .long; $0.pagesPerSignature = 8; $0.duplexOffsetX = 9; $0.duplexOffsetY = 18 }
 }
 
 print(failures == 0 ? "signatures: OK" : "\(failures) failures")

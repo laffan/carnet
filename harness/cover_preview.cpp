@@ -1,7 +1,7 @@
 // The lip of a notebook's cover round its open pages, as f_display shows it
 // (Kernels.metal), with the shaders' own coverLip(): writes one PPM per
 // background to the directory given as the first argument. The second is the
-// lip in points (default 5), at two pixels a point.
+// lip in points (default 10), at two pixels a point.
 #include "engine.h"
 #include <cstdio>
 #include <cstdlib>
@@ -10,7 +10,7 @@
 int main(int argc, char** argv)
 {
     std::string dir = argc > 1 ? argv[1] : ".";
-    float lip = 2.0f * (argc > 2 ? float(std::atof(argv[2])) : 5.0f);
+    float lip = 2.0f * (argc > 2 ? float(std::atof(argv[2])) : 10.0f);
     struct Ground { const char* name; float grey; float turn; };
     const Ground grounds[] = {{"light", 0.88f, 0.0f}, {"dark", 0.17f, 0.0f}, {"turned", 0.88f, 0.12f}};
     const int W = 1240, H = 860;
