@@ -107,7 +107,7 @@ final class SignaturePDF {
     }
 }
 
-// MARK: - Print Test Page
+// MARK: - Print Duplex Test Page
 
 extension SignaturePDF {
     /// A sheet to find the duplex offset with, as printfold's: on the front

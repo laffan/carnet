@@ -293,7 +293,7 @@ final class SignaturesViewController: UIViewController {
             self.options.sizing = SignatureOptions.Sizing(rawValue: self.sizingControl.selectedSegmentIndex) ?? .actual
         }, for: .valueChanged)
         testPageButton.configuration = .gray()
-        testPageButton.configuration?.title = "Print Test Page"
+        testPageButton.configuration?.title = "Print Duplex Test Page"
         testPageButton.addAction(UIAction { [weak self] _ in self?.testPageTapped() }, for: .touchUpInside)
         flipControl.accessibilityLabel = "Flip on"
         flipControl.addAction(UIAction { [weak self] _ in
@@ -601,7 +601,7 @@ final class SignaturesViewController: UIViewController {
         navigationController?.isModalInPresentation = on
     }
 
-    /// Print Test Page: a sheet to find the duplex offset with, shared as
+    /// Print Duplex Test Page: a sheet to find the duplex offset with, shared as
     /// the signatures are, so that it is printed the same way.
     private func testPageTapped() {
         view.endEditing(true)
