@@ -28,18 +28,19 @@ final class SignaturesViewController: UIViewController {
     /// The side shown: each sheet's front, then its back.
     private var shown = 0
     private var exporter: SignatureExporter?
-    private var thumbnails: [Int: UIImage] = [:]
-    /// The same without their paper, and those being made: each with a
-    /// number of its own, so one made from an old picture is known.
-    private var bareMarks: [Int: UIImage] = [:]
-    private var lifting: [Int: Int] = [:]
-    private var lifts = 0
-    private var missing: Set<Int> = []
+    /// What the preview shows of each spread, and those being read: each
+    /// with a number of its own, so one read from an old picture is known.
+    private var pictures: [Int: SheetPreview.Picture] = [:]
+    private var reading: [Int: Int] = [:]
+    private var reads = 0
 
     private static let optionsKey = "SignatureOptions"
     private static let millimetresKey = "SignatureMillimetres"
     /// Narrower than this, the options go under the sheet.
     private static let sideBySide: CGFloat = 700
+    /// Room at the options' right, inside what scrolls: a switch is drawn a
+    /// little wider than the space it takes, and scrolling cuts it off.
+    private static let formInset: CGFloat = 8
 
     private let columns = UIStackView()
     private let scroll = UIScrollView()
@@ -76,6 +77,7 @@ final class SignaturesViewController: UIViewController {
     private let flipControl = UISegmentedControl(items: ["Short edge", "Long edge"])
     private let offsetXField = UITextField()
     private let offsetYField = UITextField()
+    private let testPageButton = UIButton(type: .system)
     private var unitLabels: [UILabel] = []
 
     /// `screenPixelsPerInch`: what a page made to the screen's size, with
@@ -164,7 +166,7 @@ final class SignaturesViewController: UIViewController {
         scroll.alwaysBounceVertical = true
         scroll.keyboardDismissMode = .interactive
         form.translatesAutoresizingMaskIntoConstraints = false
-        columns.spacing = 24
+        columns.spacing = 24 - Self.formInset
         columns.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(columns)
         let g = view.safeAreaLayoutGuide
@@ -177,9 +179,9 @@ final class SignaturesViewController: UIViewController {
             columns.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -12),
             form.topAnchor.constraint(equalTo: c.topAnchor),
             form.leadingAnchor.constraint(equalTo: c.leadingAnchor),
-            form.trailingAnchor.constraint(equalTo: c.trailingAnchor),
+            form.trailingAnchor.constraint(equalTo: c.trailingAnchor, constant: -Self.formInset),
             form.bottomAnchor.constraint(equalTo: c.bottomAnchor, constant: -12),
-            form.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+            form.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -Self.formInset),
         ])
         arrange(sideBySide: true)
         showOptions()
@@ -197,7 +199,7 @@ final class SignaturesViewController: UIViewController {
         for v in columns.arrangedSubviews { v.removeFromSuperview() }
         columns.axis = sideBySide ? .horizontal : .vertical
         for v in sideBySide ? [scroll, right] : [right, scroll] { columns.addArrangedSubview(v) }
-        arrangement = sideBySide ? [scroll.widthAnchor.constraint(equalToConstant: 360)]
+        arrangement = sideBySide ? [scroll.widthAnchor.constraint(equalToConstant: 360 + Self.formInset)]
             : [right.heightAnchor.constraint(equalTo: columns.heightAnchor, multiplier: 0.5)]
         NSLayoutConstraint.activate(arrangement)
     }
@@ -290,6 +292,9 @@ final class SignaturesViewController: UIViewController {
             guard let self = self else { return }
             self.options.sizing = SignatureOptions.Sizing(rawValue: self.sizingControl.selectedSegmentIndex) ?? .actual
         }, for: .valueChanged)
+        testPageButton.configuration = .gray()
+        testPageButton.configuration?.title = "Print Test Page"
+        testPageButton.addAction(UIAction { [weak self] _ in self?.testPageTapped() }, for: .touchUpInside)
         flipControl.accessibilityLabel = "Flip on"
         flipControl.addAction(UIAction { [weak self] _ in
             guard let self = self else { return }
@@ -327,15 +332,18 @@ final class SignaturesViewController: UIViewController {
             r.alignment = .center
             return r
         }
+        /// A stack of its own, so the room under it stays when its last row
+        /// is hidden.
         func section(_ name: String, _ rows: [UIView]) {
             let head = label(name, .headline, .label)
-            form.addArrangedSubview(head)
-            form.setCustomSpacing(8, after: head)
-            rows.forEach(form.addArrangedSubview)
-            if let last = rows.last { form.setCustomSpacing(22, after: last) }
+            let s = UIStackView(arrangedSubviews: [head] + rows)
+            s.axis = .vertical
+            s.spacing = 12
+            s.setCustomSpacing(8, after: head)
+            form.addArrangedSubview(s)
         }
         form.axis = .vertical
-        form.spacing = 12
+        form.spacing = 22
 
         section("Signatures", [row("Pages in each", pagesButton)])
 
@@ -364,7 +372,8 @@ final class SignaturesViewController: UIViewController {
         }
         let offsets = UIStackView(arrangedSubviews: [offset("X", offsetXField), offset("Y", offsetYField), UIView()])
         offsets.spacing = 24
-        section("Printer", [row("Flip on", flipControl), label("Duplex offset", .body, .label), offsets])
+        let test = UIStackView(arrangedSubviews: [testPageButton, UIView()])
+        section("Printer", [row("Flip on", flipControl), label("Duplex offset", .body, .label), offsets, test])
     }
 
     // MARK: Options
@@ -442,6 +451,7 @@ final class SignaturesViewController: UIViewController {
     private func showSide() {
         let back = shown % 2 == 1
         preview.showsPaper = options.backgroundTexture
+        preview.marksLieOnPaper = layout.bleed > 0
         preview.show(layout.side(shown / 2, back: back), of: layout)
         sideLabel.text = "Sheet \(shown / 2 + 1) of \(layout.sheetCount), \(back ? "back" : "front")"
         preview.accessibilityLabel = "\(sideLabel.text ?? ""), flips on the \(layout.turnEdge == .long ? "long" : "short") edge"
@@ -454,59 +464,53 @@ final class SignaturesViewController: UIViewController {
         warningLabel.isHidden = warningLabel.text == nil || exporter != nil || isPreparing
     }
 
-    /// A spread's picture as it will print: with its paper, or without
-    /// (nil, for now, while that is made).
-    private func picture(_ k: Int) -> UIImage? {
-        if options.backgroundTexture { return thumbnail(k) }
-        if let m = bareMarks[k] { return m }
-        guard k < notebook.pages.count, lifting[k] == nil else { return nil }
-        lifts += 1
-        let number = lifts
-        lifting[k] = number
-        library.thumbnailAndPaper(notebook.pages[k]) { image, paper in
-            // An empty one if there is none, so it isn't asked for again.
-            let marks = image.map { i in paper.flatMap { Self.withoutPaper(i, $0) } ?? i } ?? UIImage()
+    /// A spread's picture, with its paper and without (nil while it is
+    /// being read).
+    private func picture(_ k: Int) -> SheetPreview.Picture? {
+        if let p = pictures[k] { return p }
+        guard notebook.pages.indices.contains(k), reading[k] == nil else { return nil }
+        reads += 1
+        let number = reads
+        reading[k] = number
+        library.thumbnailAndPaper(notebook.pages[k]) { image, surface in
+            let made = Self.picture(image, surface)
             DispatchQueue.main.async { [weak self] in
-                guard let self = self, self.lifting[k] == number else { return }
-                self.lifting[k] = nil
-                self.bareMarks[k] = marks
+                guard let self = self, self.reading[k] == number else { return }
+                self.reading[k] = nil
+                self.pictures[k] = made
                 self.preview.setNeedsDisplay()
             }
         }
         return nil
     }
 
-    private static func withoutPaper(_ image: UIImage, _ surface: SurfaceKind) -> UIImage? {
-        guard let cg = image.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
+    private static func picture(_ image: UIImage?, _ surface: SurfaceKind?) -> SheetPreview.Picture {
+        guard let surface = surface else { return .init(whole: image, marks: image, paper: .white) }
+        let stock = PaperPresets.paperColor(surface)
+        guard let cg = image?.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
               let c = CGContext(data: nil, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
-                                space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+                                space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+            return .init(whole: image, marks: image, paper: stock)
+        }
         c.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
-        guard let pixels = c.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        guard let pixels = c.data?.assumingMemoryBound(to: UInt8.self) else { return .init(whole: image, marks: image, paper: stock) }
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-        PaperPresets.paperColor(surface).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        stock.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
         let pattern = surface.asCustom.pattern
-        PaperLift(paper: SIMD3(Float(red), Float(green), Float(blue)),
-                  pattern: pattern == .none ? .none : pattern == .dot ? .dots : .lines, dark: surface.dark)
+        let bare = PaperLift(paper: SIMD3(Float(red), Float(green), Float(blue)),
+                             pattern: pattern == .none ? .none : pattern == .dot ? .dots : .lines, dark: surface.dark)
             .lift(pixels, count: cg.width * cg.height)
-        return c.makeImage().map { UIImage(cgImage: $0) }
-    }
-
-    /// A spread's picture as the notebook's page strip has it.
-    private func thumbnail(_ k: Int) -> UIImage? {
-        if let t = thumbnails[k] { return t }
-        guard k < notebook.pages.count, !missing.contains(k) else { return nil }
-        guard let t = library.thumbnail(notebook.pages[k]) else { missing.insert(k); return nil }
-        thumbnails[k] = t
-        return t
+        // The paper past the crop is one colour here: as its grain and
+        // pattern look from afar, so the page's edge doesn't show.
+        let paper = bare.map { UIColor(red: CGFloat($0.x), green: CGFloat($0.y), blue: CGFloat($0.z), alpha: 1) } ?? stock
+        return .init(whole: image, marks: c.makeImage().map { UIImage(cgImage: $0) } ?? image, paper: paper)
     }
 
     /// A page's picture was made afresh.
     func pictureChanged(_ page: UUID) {
         guard let k = notebook.pages.firstIndex(of: page) else { return }
-        thumbnails[k] = nil
-        bareMarks[k] = nil
-        lifting[k] = nil
-        missing.remove(k)
+        pictures[k] = nil
+        reading[k] = nil
         preview.setNeedsDisplay()
     }
 
@@ -529,7 +533,10 @@ final class SignaturesViewController: UIViewController {
         showExporting(true)
         progressLabel.text = "Preparing"
         progressBar.progress = 0
-        let size = notebook.canvasSize
+        // Its paper, printed too, is made a little larger than a page.
+        let page = notebook.canvasSize
+        let beyond = layout.bleedPixels(pageWidth: page.width / 2)
+        let size = (width: page.width + 2 * beyond, height: page.height + 2 * beyond)
         let start: (Bool) -> Void = { [weak self] ready in
             guard let self = self, self.isPreparing else { return }
             self.isPreparing = false
@@ -562,7 +569,7 @@ final class SignaturesViewController: UIViewController {
             guard let self = self else { return }
             self.exportEnded()
             switch result {
-            case .success(let url): self.share(url)
+            case .success(let url): self.share(url, from: self.navigationItem.rightBarButtonItem)
             case .failure(let error): self.showFailure(Self.message(error))
             }
         }
@@ -594,9 +601,23 @@ final class SignaturesViewController: UIViewController {
         navigationController?.isModalInPresentation = on
     }
 
-    private func share(_ url: URL) {
+    /// Print Test Page: a sheet to find the duplex offset with, shared as
+    /// the signatures are, so that it is printed the same way.
+    private func testPageTapped() {
+        view.endEditing(true)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("duplex-test-page.pdf")
+        do {
+            try SignaturePDF.writeTestPage(layout, to: url)
+        } catch {
+            showFailure("The test page could not be written. The iPad may be out of space.")
+            return
+        }
+        share(url, from: testPageButton)
+    }
+
+    private func share(_ url: URL, from source: UIPopoverPresentationControllerSourceItem?) {
         let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        share.popoverPresentationController?.sourceItem = navigationItem.rightBarButtonItem
+        share.popoverPresentationController?.sourceItem = source
         present(share, animated: true)
     }
 
@@ -607,12 +628,23 @@ final class SignaturesViewController: UIViewController {
     }
 }
 
-/// One side of a printed sheet, drawn to fit: its pages (their pictures, or
-/// bare), the page numbers they have in the book, and the marks.
-private final class SheetPreview: UIView {
-    /// A spread's picture, by its place in the notebook from 0.
-    var picture: ((Int) -> UIImage?)?
+/// One side of a printed sheet, drawn to fit: its pages' pictures, the page
+/// numbers they have in the book, and the marks. Only what prints is drawn
+/// on it, but for the numbers: no lines round the pages or at the folds.
+final class SheetPreview: UIView {
+    /// A spread as its page strip shows it, the same without its paper,
+    /// and the paper's colour.
+    struct Picture {
+        var whole: UIImage?
+        var marks: UIImage?
+        var paper: UIColor
+    }
+    /// By its place in the notebook from 0.
+    var picture: ((Int) -> Picture?)?
     var showsPaper = false
+    /// Marks have white round them, as they are printed on paper.
+    var marksLieOnPaper = false
+    private var layout: SignatureLayout?
     private var side: SignatureLayout.Side?
     private var sheet = CGSize(width: 612, height: 792)
     /// The sheet's edges that are named: one short and one long, one of
@@ -629,6 +661,7 @@ private final class SheetPreview: UIView {
 
     func show(_ side: SignatureLayout.Side, of layout: SignatureLayout) {
         self.side = side
+        self.layout = layout
         sheet = layout.sheet
         let flips = layout.turningEdge(back: side.isBack)
         let named: [SignatureLayout.SheetEdge] = side.isBack ? [.right, .bottom] : [.left, .top]
@@ -670,36 +703,48 @@ private final class SheetPreview: UIView {
         func place(_ r: CGRect) -> CGRect {
             CGRect(x: r.minX * s, y: (sheet.height - r.maxY) * s, width: r.width * s, height: r.height * s)
         }
+        if showsPaper {
+            for p in side.pages {
+                guard let k = layout?.spread(under: p.picture), let paper = picture?(k)?.paper else { continue }
+                var r = place(p.paper)
+                // Under the right-hand page too, or a line shows between.
+                if p.page % 2 == 0 { r.size.width += 1 }
+                c.setFillColor(paper.cgColor)
+                c.fill(r)
+            }
+        }
         for p in side.pages {
             let r = place(p.rect)
             var hasPicture = false
-            if case .spread(let k, let right) = p.picture, let image = picture?(k) {
+            if case .spread(let k, let right) = p.picture, let shown = picture?(k), let image = showsPaper ? shown.whole : shown.marks {
                 // Half of the spread's picture: all of it, with the rest cut off.
                 c.saveGState()
                 c.clip(to: r)
                 image.draw(in: CGRect(x: right ? r.minX - r.width : r.minX, y: r.minY, width: 2 * r.width, height: r.height))
                 c.restoreGState()
                 hasPicture = true
-            } else {
-                c.setFillColor(gray: showsPaper ? 0.96 : 1, alpha: 1)
-                c.fill(r)
             }
-            c.setStrokeColor(gray: 0.75, alpha: 1)
-            c.stroke(r, width: 0.5)
             drawNumber(p.page, in: r, over: hasPicture)
         }
-        for m in side.marks {
-            c.setStrokeColor(gray: m.kind == .crop ? 0 : 0.5, alpha: 1)
-            c.setLineWidth(0.5)
-            c.setLineDash(phase: 0, lengths: m.kind == .crop ? [] : [2, 1.5])
-            c.strokeLineSegments(between: [place(m.from), place(m.to)])
+        for halo in marksLieOnPaper ? [true, false] : [false] {
+            for m in side.marks {
+                c.setStrokeColor(gray: halo ? 1 : m.kind == .crop ? 0 : 0.5, alpha: 1)
+                c.setLineWidth(halo ? 1.5 : 0.5)
+                c.setLineDash(phase: 0, lengths: halo || m.kind == .crop ? [] : [2, 1.5])
+                c.strokeLineSegments(between: [place(m.from), place(m.to)])
+            }
         }
         let small: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: SignatureLayout.labelSize * s),
                                                     .foregroundColor: UIColor(white: 0.45, alpha: 1)]
         for l in side.labels {
             let at = place(l.at)
             let text = l.text as NSString
-            text.draw(at: CGPoint(x: at.x, y: at.y - text.size(withAttributes: small).height * 0.8), withAttributes: small)
+            let size = text.size(withAttributes: small)
+            if l.onPaper {
+                c.setFillColor(gray: 1, alpha: 1)
+                c.fill(CGRect(x: at.x - s, y: at.y - size.height * 0.8, width: size.width + 2 * s, height: size.height))
+            }
+            text.draw(at: CGPoint(x: at.x, y: at.y - size.height * 0.8), withAttributes: small)
         }
         c.restoreGState()
         for e in edges { drawEdge(e.edge, e.kind, flips: e.flips, of: paper, in: c) }

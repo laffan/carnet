@@ -35,12 +35,20 @@ final class SignatureExporter {
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
 
-    /// What is made one after another: every spread, then the bare paper
-    /// of the first and last pages where they are printed with it.
+    /// What is made one after another: every spread, then each paper they
+    /// are on (most books have one), where it is printed too.
     private enum Step: Equatable {
         case spread(Int)
-        case bare(last: Bool)
+        case paper(Int)
     }
+    /// Bare paper, a little larger than an open spread, that carries on
+    /// from the paper of these spreads past all four of their edges.
+    private struct Paper {
+        var sheet: StrokeDocument
+        var beyond: Int
+        var spreads: [Int]
+    }
+    private var papers: [Paper] = []
     private var steps: [Step] = []
     private var at = 0
     /// Grows with every page started and on cancelling, so a page's
@@ -51,9 +59,8 @@ final class SignatureExporter {
     private var storing = false
     private var paused = false
     private var finished = false
-    /// The first and last spreads as they were read, for the bare pages.
-    private var firstSpread: StrokeDocument?
-    private var lastSpread: StrokeDocument?
+    /// The furthest reported: another paper found makes more to do.
+    private var reported = 0.0
     private var keptAwake = false
 
     init(library: DocumentLibrary, notebook: DocumentLibrary.Notebook, layout: SignatureLayout, device: MTLDevice) throws {
@@ -70,7 +77,7 @@ final class SignatureExporter {
         let safe = notebook.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safe.isEmpty ? "Notebook" : safe) signatures.pdf")
         steps = pages.indices.map { Step.spread($0) }
-        if layout.options.backgroundTexture && !pages.isEmpty { steps += [.bare(last: false), .bare(last: true)] }
+        if layout.options.backgroundTexture && !pages.isEmpty { steps.append(.paper(0)) }
     }
 
     deinit {
@@ -145,7 +152,8 @@ final class SignatureExporter {
 
     /// The step under way is `part` done.
     private func report(_ part: Double) {
-        onProgress?((Double(at) + min(max(part, 0), 1)) / Double(steps.count + 1), pageNumber)
+        reported = max(reported, (Double(at) + min(max(part, 0), 1)) / Double(steps.count + 1))
+        onProgress?(reported, pageNumber)
     }
 
     /// Starts the step at `at` (again, after a time in the background).
@@ -165,29 +173,41 @@ final class SignatureExporter {
             }, completion: { [weak self] doc, canvas in
                 guard let self = self, self.turn == turn else { return }
                 guard let doc = doc else { self.finish(.failure(Failure.unreadable(page: k + 1))); return }
-                if k == 0 { self.firstSpread = Self.bare(like: doc) }
-                if k == self.pages.count - 1 { self.lastSpread = Self.bare(like: doc) }
+                if self.layout.options.backgroundTexture { self.notePaper(of: doc, spread: k) }
                 self.renderer.onRedrawProgress = { [weak self] p in
                     if let p = p { self?.report(0.2 + 0.7 * p) }
                 }
                 self.renderer.open(doc, snapshot: canvas)
                 self.opened = true
             })
-        case .bare(let last):
-            guard let doc = last ? lastSpread : firstSpread else { next(); return }
-            if last, let first = firstSpread, first.surface == doc.surface, first.canvasSize == doc.canvasSize {
-                // The same paper: the first page's does for both.
-                share()
-                return
-            }
-            renderer.load(doc)
+        case .paper(let i):
+            guard i < papers.count else { next(); return }
+            renderer.load(papers[i].sheet)
             opened = true
         }
     }
 
-    /// An empty page of the same size and paper.
-    private static func bare(like doc: StrokeDocument) -> StrokeDocument {
-        StrokeDocument(name: "", size: doc.size, scale: doc.scale, surface: doc.currentSurface)
+    /// The paper a spread is on is to be made, if it isn't already. The
+    /// paper is worked out from where on it a pixel is, so moving a larger
+    /// sheet's corner up and left makes the same grain and pattern go on.
+    private func notePaper(of doc: StrokeDocument, spread k: Int) {
+        if papers.contains(where: { $0.spreads.contains(k) }) { return }
+        let size = doc.canvasSize
+        let beyond = layout.bleedPixels(pageWidth: size.width / 2)
+        let larger = SIMD2<Float>(Float(size.width + 2 * beyond), Float(size.height + 2 * beyond)) / doc.scale
+        let origin = doc.paperOrigin - SIMD2<Float>(repeating: Float(beyond)) / doc.density
+        if let i = papers.firstIndex(where: {
+            let p = $0.sheet
+            return p.surface == doc.currentSurface && p.size == larger && p.scale == doc.scale
+                && p.density == doc.density && p.paperOrigin == origin
+        }) {
+            papers[i].spreads.append(k)
+            return
+        }
+        let sheet = StrokeDocument(name: "", size: larger, scale: doc.scale, surface: doc.currentSurface,
+                                   paperOrigin: origin, density: doc.density)
+        papers.append(Paper(sheet: sheet, beyond: beyond, spreads: [k]))
+        if papers.count > 1 { steps.append(.paper(papers.count - 1)) }
     }
 
     /// One refresh of the canvas off the screen.
@@ -197,38 +217,33 @@ final class SignatureExporter {
         guard !asked, !renderer.hasPendingLoad, !renderer.isRedrawing else { return }
         asked = true
         let turn = self.turn
+        let step = steps[at]
         renderer.pixels(clear: !layout.options.backgroundTexture) { [weak self] pixels, w, h in
-            let halves = pixels.flatMap { ImageExport.encodeHalves($0.contents(), width: w, height: h) }
-            DispatchQueue.main.async { self?.store(halves, turn: turn) }
+            let made: [Data]?
+            if case .paper = step {
+                made = pixels.flatMap { ImageExport.encodeWhole($0.contents(), width: w, height: h) }.map { [$0] }
+            } else {
+                made = pixels.flatMap { ImageExport.encodeHalves($0.contents(), width: w, height: h) }.map { [$0.left, $0.right] }
+            }
+            DispatchQueue.main.async { self?.store(made, turn: turn) }
         }
     }
 
-    private func store(_ halves: (left: Data, right: Data)?, turn: Int) {
+    private func store(_ made: [Data]?, turn: Int) {
         guard self.turn == turn, !paused, let pdf = pdf else { return }
         opened = false
-        guard let halves = halves else { finish(.failure(Failure.picture(page: pageNumber ?? 1))); return }
+        guard let made = made else { finish(.failure(Failure.picture(page: pageNumber ?? 1))); return }
         report(0.95)
         storing = true
-        let step = steps[at]
-        write { [layout] in
-            switch step {
-            case .spread(let k):
-                try pdf.add(halves.left, for: .spread(k, right: false))
-                try pdf.add(halves.right, for: .spread(k, right: true))
-            case .bare(let last):
-                // Both halves of the first, which may do for the last too.
-                for right in [false, true] where !last || layout.blanks.contains(.blank(last: true, right: right)) {
-                    try pdf.add(right ? halves.right : halves.left, for: .blank(last: last, right: right))
-                }
+        switch steps[at] {
+        case .spread(let k):
+            write {
+                try pdf.add(made[0], for: .spread(k, right: false))
+                try pdf.add(made[1], for: .spread(k, right: true))
             }
-        }
-    }
-
-    private func share() {
-        guard let pdf = pdf else { return }
-        storing = true
-        write {
-            for right in [false, true] { pdf.share(.blank(last: false, right: right), with: .blank(last: true, right: right)) }
+        case .paper(let i):
+            let paper = papers[i]
+            write { try pdf.add(made[0], paperOf: paper.spreads, beyond: paper.beyond) }
         }
     }
 

@@ -163,6 +163,9 @@ struct SignatureLayout {
         var page: Int
         var picture: Picture
         var rect: CGRect
+        /// Where its paper is printed, when it is: under the page, and past
+        /// the crop lines round it.
+        var paper: CGRect
     }
 
     struct Mark {
@@ -175,6 +178,8 @@ struct SignatureLayout {
     struct Label {
         var text: String
         var at: CGPoint
+        /// Paper is printed under it.
+        var onPaper = false
     }
 
     /// One side of a printed sheet.
@@ -196,6 +201,10 @@ struct SignatureLayout {
     static let markOffset: CGFloat = 6
     static let markLength: CGFloat = 12
     static let labelSize: CGFloat = 5
+    /// How far the notebook's paper runs on past a crop line: an eighth of
+    /// an inch, so a cut a little off doesn't leave a white edge. Half the
+    /// room between two spreads, so there one's paper meets the next's.
+    static let fullBleed = margin / 2
 
     let options: SignatureOptions
     let book: Book
@@ -354,9 +363,23 @@ struct SignatureLayout {
         return .blank(last: p > 1, right: right)
     }
 
-    /// The bare pages' pictures.
-    var blanks: Set<Picture> {
-        Set((1...pageCount).map(picture(ofPage:)).filter { if case .blank = $0 { return true } else { return false } })
+    /// The spread whose paper a page is on (nil: the book has none).
+    func spread(under picture: Picture) -> Int? {
+        switch picture {
+        case .spread(let k, _): return k
+        case .blank(let last, _): return book.spreads > 0 ? (last ? book.spreads - 1 : 0) : nil
+        }
+    }
+
+    /// How far the paper is printed past the crop lines. Only with crop
+    /// marks: with none, where the paper ends is where to cut.
+    var bleed: CGFloat { options.backgroundTexture && options.cropMarks ? Self.fullBleed : 0 }
+
+    /// That in a page's own pixels, on the sheet it is narrowest on.
+    func bleedPixels(pageWidth: Int) -> Int {
+        let narrowest = page.width - creep((signatures.max() ?? 4) / 4 - 1)
+        guard bleed > 0, narrowest > 0 else { return 0 }
+        return min(Int((bleed / narrowest * CGFloat(pageWidth)).rounded(.up)) + 1, pageWidth)
     }
 
     /// The folded sheets on printed sheet `i`, along each row from the top
@@ -389,10 +412,13 @@ struct SignatureLayout {
             let w = page.width - creep(folio.nest)
             let trim = CGRect(x: middle.x - w, y: middle.y - page.height / 2, width: 2 * w, height: page.height)
             let pair = back ? folio.back : folio.front
+            let high = trim.height + 2 * bleed
             side.pages.append(Placed(page: pair.left, picture: picture(ofPage: pair.left),
-                                     rect: CGRect(x: trim.minX, y: trim.minY, width: w, height: trim.height)))
+                                     rect: CGRect(x: trim.minX, y: trim.minY, width: w, height: trim.height),
+                                     paper: CGRect(x: trim.minX - bleed, y: trim.minY - bleed, width: w + bleed, height: high)))
             side.pages.append(Placed(page: pair.right, picture: picture(ofPage: pair.right),
-                                     rect: CGRect(x: trim.midX, y: trim.minY, width: w, height: trim.height)))
+                                     rect: CGRect(x: trim.midX, y: trim.minY, width: w, height: trim.height),
+                                     paper: CGRect(x: trim.midX, y: trim.minY - bleed, width: w + bleed, height: high)))
             addMarks(round: trim, folio: folio, row: row, column: column, to: &side)
         }
         return side
@@ -439,7 +465,11 @@ struct SignatureLayout {
                 + (side.isBack ? "back" : "front")
             for text in [book.name.isEmpty ? part : "\(book.name) · \(part)", part, short]
             where Self.labelWidth(text) <= room && PDFFile.canWrite(text) {
-                side.labels.append(Label(text: text, at: CGPoint(x: r.minX + 8, y: r.minY - o - Self.labelSize)))
+                // Below the paper past the crop line, where there is room.
+                let clear = row == rows - 1 && under >= bleed + Self.labelSize + 4
+                let down = bleed > 0 && clear ? bleed + 2 : o
+                side.labels.append(Label(text: text, at: CGPoint(x: r.minX + 8, y: r.minY - down - Self.labelSize),
+                                         onPaper: bleed > 0 && !clear))
                 break
             }
         }

@@ -137,6 +137,25 @@ final class PDFFile {
     /// The font has every letter of `s`.
     static func canWrite(_ s: String) -> Bool { encoded(s) != nil }
 
+    /// Helvetica's own widths, in thousandths of its size, from the space
+    /// to the tilde.
+    private static let widths: [CGFloat] = [
+        278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
+        556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+        1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+        667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+        333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+        556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+    ]
+
+    /// How long `s` is, set at `size` (other letters as wide as most are).
+    static func width(_ s: String, size: CGFloat) -> CGFloat {
+        s.unicodeScalars.reduce(0) { n, u in
+            let i = Int(u.value) - 32
+            return n + (widths.indices.contains(i) ? widths[i] : 556)
+        } * size / 1000
+    }
+
     /// `s` as a string in a page's content.
     static func string(_ s: String) -> String {
         "<" + (encoded(s) ?? []).map { String(format: "%02X", $0) }.joined() + ">"

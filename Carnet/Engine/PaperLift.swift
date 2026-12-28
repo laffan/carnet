@@ -43,8 +43,12 @@ struct PaperLift {
     }
 
     /// In place, `count` pixels of 4 bytes each: sRGB, red first; the
-    /// fourth byte is left alone.
-    func lift(_ pixels: UnsafeMutablePointer<UInt8>, count: Int) {
+    /// fourth byte is left alone. Returns what the bare paper there was
+    /// looks like on the whole, sRGB from 0 to 1 (nil: there was none).
+    @discardableResult
+    func lift(_ pixels: UnsafeMutablePointer<UInt8>, count: Int) -> SIMD3<Float>? {
+        var sum = SIMD3<Double>(repeating: 0)
+        var found = 0
         let linear = (0...255).map { Self.linear(Float($0) / 255) }
         let p = SIMD3(Self.linear(paper.x), Self.linear(paper.y), Self.linear(paper.z))
         let one = SIMD3<Float>(repeating: 1)
@@ -56,6 +60,8 @@ struct PaperLift {
             let off = shown - bare
             let mark = Self.smooth(near, far, max(off.max(), -off.min()))
             guard mark > 0 else {
+                sum += SIMD3(Double(px[0]), Double(px[1]), Double(px[2]))
+                found += 1
                 px[0] = 255; px[1] = 255; px[2] = 255
                 continue
             }
@@ -70,6 +76,7 @@ struct PaperLift {
                 px[c] = UInt8(min(max(v, 0), 1) * 255 + 0.5)
             }
         }
+        return found > 0 ? SIMD3<Float>(sum / Double(found * 255)) : nil
     }
 
     private static func smooth(_ a: Float, _ b: Float, _ x: Float) -> Float {

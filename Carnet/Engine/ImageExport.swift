@@ -58,6 +58,15 @@ enum ImageExport {
         #endif
     }
 
+    /// The same whole: bare paper, for under the pages and past them.
+    static func encodeWhole(_ bytes: UnsafeMutableRawPointer, width: Int, height: Int) -> Data? {
+        #if canImport(ImageIO)
+        return image(bytes, width: width, height: height, alpha: .noneSkipLast).flatMap { encode($0, quality: 0.95) }
+        #else
+        return nil
+        #endif
+    }
+
     /// The colours of these pictures, for a file that carries them (nil:
     /// not known here).
     static var profile: Data? {

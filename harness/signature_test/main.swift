@@ -2,9 +2,9 @@
 // and nested the way the printed one is, and the book read through: its
 // pages must come in order, each on the back of the right one, whatever the
 // signature, paper, turn or creep. Then the PDF's structure, and the paper
-// taken out of the preview's pictures. With a folder
-// of page pictures (first.jpg and last.jpg for the bare pages, and
-// <spread>L.jpg and <spread>R.jpg from 0), also writes sample PDFs into it.
+// taken out of the preview's pictures. With a folder of page pictures
+// (<spread>L.jpg and <spread>R.jpg from 0, and paper.jpg, their paper and
+// 60 pixels more on every side), also writes sample PDFs into it.
 import Foundation
 
 var failures = 0
@@ -238,7 +238,7 @@ do {
             var side = l.side(0, back: true)
             side.turned = false
             side.pages = [.init(page: 0, picture: .blank(last: false, right: true),
-                                rect: behind == .right ? CGRect(x: w - 5, y: 0, width: 5, height: h) : CGRect(x: 0, y: 0, width: w, height: 5))]
+                                rect: behind == .right ? CGRect(x: w - 5, y: 0, width: 5, height: h) : CGRect(x: 0, y: 0, width: w, height: 5), paper: .zero)]
             let strip = onPaper(l, side, turnedOn: edge)[0].rect
             check(front == .left ? close(strip.minX, 0) && close(strip.width, 5) : close(strip.maxY, h) && close(strip.height, 5),
                   "the edge that stays put is the same on both sides")
@@ -256,6 +256,40 @@ do {
     // Options an earlier version kept: what is known is read.
     let old = try JSONDecoder().decode(SignatureOptions.self, from: Data(#"{"paper":"a3","printsPaper":true,"pagesPerSignature":8,"backShiftX":4}"#.utf8))
     check(old.paper == .a3 && old.pagesPerSignature == 8 && !old.backgroundTexture && old.duplexOffsetX == 0 && old.cropMarks, "an earlier version's options")
+    // The paper past the crop: an eighth of an inch on the three cut edges,
+    // none at the fold, and none on another spread's.
+    var t = SignatureOptions()
+    t.paper = .sra3
+    t.fillSheet = true
+    t.creep = true
+    check(Layout(options: t, book: book).bleed == 0, "no paper past the crop without the texture")
+    t.backgroundTexture = true
+    t.cropMarks = false
+    check(Layout(options: t, book: book).bleed == 0, "nor without crop marks to cut at")
+    t.cropMarks = true
+    let spread = Layout(options: t, book: book)
+    check(spread.columns > 1 && spread.rows > 1, "several spreads to a sheet")
+    for i in 0..<spread.sheetCount {
+        for back in [false, true] {
+            let side = spread.side(i, back: back)
+            for (n, p) in side.pages.enumerated() {
+                let left = p.page % 2 == 0
+                check(left == (n % 2 == 0), "even pages at the left")
+                check(close(p.rect.minX - p.paper.minX, left ? 9 : 0) && close(p.paper.maxX - p.rect.maxX, left ? 0 : 9)
+                      && close(p.rect.minY - p.paper.minY, 9) && close(p.paper.maxY - p.rect.maxY, 9), "the paper past the crop")
+                for q in side.pages[(n + 1)...] {
+                    let over = p.paper.intersection(q.paper)
+                    check(over.isNull || over.width < 0.01 || over.height < 0.01, "no paper on another page's")
+                }
+            }
+        }
+    }
+    // Pixels enough for it on the page that creep makes narrowest.
+    let narrowest = spread.page.width - spread.creep(spread.signatures.max()! / 4 - 1)
+    let enough = spread.bleedPixels(pageWidth: 900)
+    check(CGFloat(enough) * narrowest / 900 >= 9 && enough < 60, "pixels past the crop: \(enough)")
+    check(spread.spread(under: .blank(last: false, right: true)) == 0 && spread.spread(under: .blank(last: true, right: false)) == 6
+          && spread.spread(under: .spread(3, right: true)) == 3, "the paper a page is on")
     // The options come back as saved.
     f.turnEdge = .long
     let back = try JSONDecoder().decode(SignatureOptions.self, from: JSONEncoder().encode(f))
@@ -295,7 +329,7 @@ do {
     check(whole.components(separatedBy: "/Type /Page ").count - 1 == 2 * l.sheetCount, "a page for each side")
     check(whole.contains("/DuplexFlipShortEdge") && whole.contains("/PrintScaling /None"), "asks to be printed right")
     do {
-        _ = try pdf.add(Data("nonsense".utf8), for: .spread(0, right: true))
+        try pdf.add(Data("nonsense".utf8), for: .spread(0, right: true))
         check(false, "takes only JPEGs")
     } catch {}
 }
@@ -304,10 +338,13 @@ do {
 do {
     func lifted(_ px: [UInt8], _ l: PaperLift) -> [UInt8] {
         var d = px
-        d.withUnsafeMutableBufferPointer { l.lift($0.baseAddress!, count: px.count / 4) }
+        _ = d.withUnsafeMutableBufferPointer { l.lift($0.baseAddress!, count: px.count / 4) }
         return d
     }
     func near(_ a: [UInt8], _ b: [Int], _ by: Int) -> Bool { zip(a, b).allSatisfy { abs(Int($0) - $1) <= by } }
+    var some: [UInt8] = [240, 242, 246, 0, 250, 248, 246, 0, 0, 0, 0, 0]
+    let mean = PaperLift(paper: SIMD3(0.965, 0.965, 0.965), pattern: .none, dark: false).lift(&some, count: 3)
+    check(mean.map { abs($0.x * 255 - 245) < 0.1 && abs($0.y * 255 - 245) < 0.1 && abs($0.z * 255 - 246) < 0.1 } == true, "the bare paper's colour")
     let light = PaperLift(paper: SIMD3(0.976, 0.976, 0.966), pattern: .lines, dark: false)
     let dark = PaperLift(paper: SIMD3(0.145, 0.157, 0.173), pattern: .dots, dark: true)
     check(lifted([249, 249, 246, 7, 244, 246, 243, 7], light) == [255, 255, 255, 7, 255, 255, 255, 7], "bare paper and its grain go")
@@ -331,16 +368,21 @@ if CommandLine.arguments.count > 1 {
             try pdf.add(Data(contentsOf: folder.appendingPathComponent("\(k)L.jpg")), for: .spread(k, right: false))
             try pdf.add(Data(contentsOf: folder.appendingPathComponent("\(k)R.jpg")), for: .spread(k, right: true))
         }
-        for b in l.blanks {
-            guard case .blank(let last, _) = b else { continue }
-            try pdf.add(Data(contentsOf: folder.appendingPathComponent(last ? "last.jpg" : "first.jpg")), for: b)
-        }
+        if o.backgroundTexture { try pdf.add(Data(contentsOf: folder.appendingPathComponent("paper.jpg")), paperOf: Array(0..<spreads), beyond: 60) }
         try pdf.finish()
         print("\(name).pdf: \(l.sheetCount) sheets of \(l.columns) × \(l.rows), signatures of \(l.signatures)")
     }
     try write("letter") { _ in }
-    try write("tabloid") { $0.paper = .tabloid; $0.fillSheet = true; $0.creep = true; $0.creepPerSheet = 3; $0.pagesPerSignature = 12 }
+    try write("letter-paper") { $0.backgroundTexture = true }
+    try write("tabloid") { $0.paper = .tabloid; $0.fillSheet = true; $0.backgroundTexture = true; $0.creep = true; $0.creepPerSheet = 3; $0.pagesPerSignature = 12 }
     try write("a4-turned") { $0.paper = .a4; $0.sizing = .fit; $0.turnEdge = .long; $0.pagesPerSignature = 8; $0.duplexOffsetX = 9; $0.duplexOffsetY = 18 }
+    for (name, x, y) in [("test-page", 0.0, 0.0), ("test-page-moved", 2.0, -1.5)] {
+        var o = SignatureOptions()
+        o.duplexOffsetX = x * SignatureOptions.millimetre
+        o.duplexOffsetY = y * SignatureOptions.millimetre
+        try SignaturePDF.writeTestPage(Layout(options: o, book: Layout.Book(name: "Sample", spreads: spreads, page: CGSize(width: 216, height: 360))),
+                                       to: folder.appendingPathComponent(name + ".pdf"))
+    }
 }
 
 print(failures == 0 ? "signatures: OK" : "\(failures) failures")
