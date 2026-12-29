@@ -345,6 +345,8 @@ final class CanvasViewController: UIViewController {
     private var roomWanted = false
     /// The grid of drawings the app opens to (over the canvas).
     private var browser: DocumentBrowserViewController?
+    /// The dimmed screen with a bright hole in it (see NightMode.swift).
+    private let nightMode = NightMode()
     /// Runs once the drawing being opened is on the canvas (Export from the grid).
     private var afterOpen: (() -> Void)?
     /// A document is being read from disk.
@@ -1279,8 +1281,8 @@ final class CanvasViewController: UIViewController {
     /// The menu: Paste Image, Import Brush (the sheet where Procreate
     /// brushes are tried and given a picture), Export (a notebook's whole
     /// as signatures, too), Clear (which asks
-    /// first: it can't be undone; or the scratch paper) and Replay (not
-    /// for a notebook's pages, nor while a drawing opens).
+    /// first: it can't be undone; or the scratch paper), Replay (not
+    /// for a notebook's pages, nor while a drawing opens) and Night Mode.
     private func menuItems() -> [UIMenuElement] {
         var exports: [UIMenuElement] = [
             UIAction(title: "JPEG with paper") { [weak self] _ in
@@ -1326,7 +1328,8 @@ final class CanvasViewController: UIViewController {
         let importBrush = UIAction(title: "Import Brush…", image: UIImage(systemName: "paintbrush.pointed")) { [weak self] _ in
             self?.showImportBrushSheet()
         }
-        var items: [UIMenuElement] = [paste, importBrush, exportMenu, clear, replay]
+        var items: [UIMenuElement] = [paste, importBrush, exportMenu, clear, replay,
+                                      UIMenu(options: .displayInline, children: [nightModeItem()])]
         // Turned with two fingers: back square in one tap.
         if let r = renderer, r.viewTurn != 0 {
             items.insert(UIAction(title: "Straighten Page", image: UIImage(systemName: "rotate.left")) { [weak self] _ in
@@ -1342,6 +1345,20 @@ final class CanvasViewController: UIViewController {
     /// scrap's layers (they keep the picture's), nor while busy.
     private var replayAllowed: Bool {
         progressBar.isHidden && currentNotebook == nil && currentStack == nil && replayCropOverlay == nil
+    }
+
+    /// Night Mode, checked while it is on.
+    private func nightModeItem() -> UIMenuElement {
+        let on = nightMode.isOn
+        return UIAction(title: "Night Mode", image: UIImage(systemName: on ? "moon.fill" : "moon"),
+                        state: on ? .on : .off) { [weak self] _ in
+            guard let self = self else { return }
+            self.nightMode.toggle(over: self.view) { [weak self] in
+                guard let self = self else { return [] }
+                let grounds: [UIView?] = [self.canvasView, self.scratchView, self.browser?.view]
+                return grounds.compactMap { $0 }
+            }
+        }
     }
 
     /// One piece of the joined buttons at the top left: an icon.
