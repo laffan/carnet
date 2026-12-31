@@ -1,5 +1,5 @@
-"""Compose the README images in docs/harness/ from harness renders in
-build/out (run the scenarios first; see README, Verification harness)."""
+"""Compose the reference images in docs/harness/ from harness renders in
+build/out (run the scenarios first; see README-TECHNICAL.md, Build and test)."""
 import os
 import sys
 from PIL import Image, ImageDraw

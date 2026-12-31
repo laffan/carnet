@@ -1,7 +1,7 @@
 # Imported brushes (Procreate `.brush`, `.brushset`)
 
 How Carnet reads and draws brushes made for Procreate, what was measured to
-get there, and what is left out. The README says how to use them.
+get there, and what is left out. README-TECHNICAL.md covers the rest of the app.
 
 ## Procreate's images
 
