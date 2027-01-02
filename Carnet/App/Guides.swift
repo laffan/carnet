@@ -5,7 +5,8 @@
 // at a time (the sidebar's Ruler shows or hides it; its tray's Type picks
 // which). Two fingers move and turn any of them (holding at each 45°). One
 // finger moves the ruler by its strip, sizes the circle or square by its
-// rim, and drags the curve's points; three slide the ruler's markings.
+// rim, and drags the curve's points; three slide the ruler's markings. A
+// double tap on the ruler marks it in centimetres, or in inches again.
 // A finger held on a curve point picks it: two stems come out of it, which
 // turn and stretch the curve there together, or one by itself once that
 // one's knob is held (GuideCurve, in GuideGeometry.swift, has the shape).
@@ -47,6 +48,7 @@ final class RulerOverlay: UIView {
     private(set) var isShown = false
     private(set) var kind: GuideKind = GuideKind(rawValue: UserDefaults.standard.integer(forKey: RulerOverlay.kindKey)) ?? .ruler
     private static let kindKey = "guideKind"
+    private static let metricKey = "rulerMetric"
 
     /// Across the ruler, in points (about three quarters of an inch).
     static let thickness: CGFloat = 96
@@ -154,6 +156,7 @@ final class RulerOverlay: UIView {
         isUserInteractionEnabled = false
         isHidden = true
         band.pointsPerInch = Self.pointsPerInch
+        band.metric = UserDefaults.standard.bool(forKey: Self.metricKey)
         addSubview(band)
         stencil.isUserInteractionEnabled = false
         stencil.bounds = .zero
@@ -1004,12 +1007,12 @@ final class RulerOverlay: UIView {
     }
 
     @objc private func doubleTapped(_ g: UITapGestureRecognizer) {
-        guard let v = g.view, let c = guideCenter else { return }
+        guard let v = g.view, guideCenter != nil else { return }
         switch kind {
         case .ruler:
-            // 0 at the middle of the screen, where the ruler crosses it.
-            let m = CGPoint(x: bounds.midX - c.x, y: bounds.midY - c.y)
-            band.zeroOffset = m.x * axis.x + m.y * axis.y
+            // Inches or centimetres, about the same 0.
+            band.metric.toggle()
+            UserDefaults.standard.set(band.metric, forKey: Self.metricKey)
         case .curve:
             // A point taken away (two always stay).
             let q = toLocal(convert(g.location(in: v), from: v))

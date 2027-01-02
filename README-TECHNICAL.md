@@ -259,7 +259,7 @@ The notebook's fold, rounded corners and cover edge are drawn by `f_display` onl
 
 ### Guide gestures
 
-* **Ruler:** one finger on it moves it, with its markings. Three fingers, anywhere on the canvas, slide its markings along it.
+* **Ruler:** one finger on it moves it, with its markings. Three fingers, anywhere on the canvas, slide its markings along it. Double tap it to switch between inches and centimetres, which it remembers.
 * **Circle and square:** one finger on the edge sizes them.
 * **Curve:** one finger on a point moves it. Tap the curve to add a point, and double tap a point to take it away.
   * **Hold** a point to pick it. Its two rotation controls grow out of it, in line with each other: drag either to turn the curve there and set how far it swings. An end point has one.

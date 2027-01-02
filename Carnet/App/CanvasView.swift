@@ -2607,12 +2607,15 @@ final class HueStrip: UIControl {
 }
 
 /// The ruler's strip, drawn lying flat (RulerOverlay turns it): a pale
-/// blue fill, a blue outline, sixteenth-inch ticks along both edges and
-/// the inches numbered down the middle, out both ways from 0.
+/// blue fill, a blue outline, ticks along both edges (sixteenths of an
+/// inch, or millimetres) and the inches or centimetres numbered down the
+/// middle, out both ways from 0.
 final class RulerBand: UIView {
     static let ink = UIColor(red: 0.16, green: 0.45, blue: 0.85, alpha: 1)
     static let fill = UIColor(red: 0.62, green: 0.82, blue: 1.0, alpha: 0.32)
     var pointsPerInch: CGFloat = 132 { didSet { setNeedsDisplay() } }
+    /// Marked in centimetres rather than inches.
+    var metric = false { didSet { if metric != oldValue { setNeedsDisplay() } } }
     /// Where 0 sits, from the strip's middle along it (points).
     var zeroOffset: CGFloat = 0 { didSet { if zeroOffset != oldValue { setNeedsDisplay() } } }
 
@@ -2638,15 +2641,21 @@ final class RulerBand: UIView {
         g.stroke(b.insetBy(dx: 0.5, dy: 0.5))
 
         let zero = b.midX + zeroOffset
-        let step = pointsPerInch / 16
+        let unit = metric ? pointsPerInch / 2.54 : pointsPerInch
+        let parts = metric ? 10 : 16
+        let step = unit / CGFloat(parts)
         let first = Int(((rect.minX - 2 - zero) / step).rounded(.down))
         let last = Int(((rect.maxX + 2 - zero) / step).rounded(.up))
         guard last >= first else { return }
+        // On whole pixels (on whole points, millimetres look uneven).
+        let pixels = max(contentScaleFactor, 1)
         let ticks = CGMutablePath()
         for i in first...last {
-            let x = (zero + CGFloat(i) * step).rounded() + 0.25
+            let x = ((zero + CGFloat(i) * step) * pixels).rounded() / pixels + 0.25
             let k = abs(i)
-            let len: CGFloat = k % 16 == 0 ? 24 : k % 8 == 0 ? 17 : k % 4 == 0 ? 12 : k % 2 == 0 ? 8 : 5
+            let len: CGFloat = metric
+                ? (k % 10 == 0 ? 24 : k % 5 == 0 ? 14 : 7)
+                : (k % 16 == 0 ? 24 : k % 8 == 0 ? 17 : k % 4 == 0 ? 12 : k % 2 == 0 ? 8 : 5)
             ticks.move(to: CGPoint(x: x, y: b.minY))
             ticks.addLine(to: CGPoint(x: x, y: b.minY + len))
             ticks.move(to: CGPoint(x: x, y: b.maxY))
@@ -2664,14 +2673,18 @@ final class RulerBand: UIView {
         }
         let font = UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .medium)
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Self.ink]
-        for i in Int((CGFloat(first) / 16).rounded(.down))...Int((CGFloat(last) / 16).rounded(.up)) {
-            let x = zero + CGFloat(i) * pointsPerInch
-            let text = "\(abs(i))" as NSString
-            let size = text.size(withAttributes: attrs)
-            // Beside its tick (0's number sits right of its line).
+        let small: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 11, weight: .medium),
+                                                    .foregroundColor: Self.ink]
+        let per = CGFloat(parts)
+        for i in Int((CGFloat(first) / per).rounded(.down))...Int((CGFloat(last) / per).rounded(.up)) {
+            let x = zero + CGFloat(i) * unit
+            let text = NSMutableAttributedString(string: "\(abs(i))", attributes: attrs)
+            if i == 0 { text.append(NSAttributedString(string: metric ? " cm" : " in", attributes: small)) }
+            let size = text.size()
+            // Beside its tick (0 sits right of its line, with the unit).
             let at = CGPoint(x: i == 0 ? x + 4 : x - size.width / 2, y: b.midY - size.height / 2)
             guard at.x + size.width >= rect.minX, at.x <= rect.maxX else { continue }
-            text.draw(at: at, withAttributes: attrs)
+            text.draw(at: at)
         }
     }
 }
