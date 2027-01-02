@@ -2813,10 +2813,20 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// in the middle (unless `keep`).
     private func openView(_ doc: StrokeDocument, keep: Bool = false) {
         canvasPerInch = printDensity?(doc) ?? 0
+        // (Another page's size can change at the same zoom.)
+        defer { onViewChanged?() }
         guard !keep else { return }
         viewSizeHeld = true
         viewShift = SIMD2<Float>(0, 0)
         viewZoom = zoom(for: viewSize)
+    }
+
+    /// How the page on the screen lies, for the ruler: its top left corner
+    /// and how long an inch of it is shown, as it prints (UIKit points).
+    func printedPage(scale: CGFloat) -> (corner: CGPoint, inch: CGFloat)? {
+        guard canvasWidth > 0, drawableSize.width > 0, scale > 0 else { return nil }
+        let perInch = canvasPerInch > 0 ? canvasPerInch : screenPixelsPerInch
+        return (viewPoint(fromCanvasPoint: SIMD2<Float>(0, 0), scale: scale), CGFloat(displayMapping().scale * perInch) / scale)
     }
 
     /// Back to the whole page fitted between the bars, not slid (the

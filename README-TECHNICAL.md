@@ -259,7 +259,7 @@ The notebook's fold, rounded corners and cover edge are drawn by `f_display` onl
 
 ### Guide gestures
 
-* **Ruler:** one finger on it moves it, with its markings. Three fingers, anywhere on the canvas, slide its markings along it. Double tap it to switch between inches and centimetres, which it remembers.
+* **Ruler:** one finger on it moves it, with its markings. Three fingers, anywhere on the canvas, slide its markings along it. Double tap it to switch between inches and centimetres, which it remembers. Its markings measure the page as it prints: they grow and shrink with the page's zoom, each staying at its place on the page, with coarser ticks and fewer numbers when they would run together. The strip itself keeps its size. (The circle's and square's sizes are still inches of the screen.)
 * **Circle and square:** one finger on the edge sizes them.
 * **Curve:** one finger on a point moves it. Tap the curve to add a point, and double tap a point to take it away.
   * **Hold** a point to pick it. Its two rotation controls grow out of it, in line with each other: drag either to turn the curve there and set how far it swings. An end point has one.
@@ -342,7 +342,7 @@ To run one test, build it with the same flags and run it: `make build/erase_test
 | `stroke_test` | Dabs, tiles, ink scheduling, recording and cropping |
 | `style_test` | File format round trips and version numbers |
 | `signature_test` | Signatures laid out, folded and read through; PDF structure |
-| `guide_test` | The curve guide, its stems and corners; how the ruler stays on the screen |
+| `guide_test` | The curve guide, its stems and corners; how the ruler stays on the screen, and its markings at each zoom |
 | `make psd`, `make brush` | The two C readers, including damaged files |
 
 ### Real renderer (Mac with Metal)

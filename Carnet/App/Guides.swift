@@ -6,7 +6,10 @@
 // which). Two fingers move and turn any of them (holding at each 45°). One
 // finger moves the ruler by its strip, sizes the circle or square by its
 // rim, and drags the curve's points; three slide the ruler's markings. A
-// double tap on the ruler marks it in centimetres, or in inches again.
+// double tap on the ruler marks it in centimetres, or in inches again. Its
+// markings are the page's as it prints: they grow and shrink with the
+// page's zoom, each staying at its place on the page (followPage), while
+// the strip keeps its size.
 // A finger held on a curve point picks it: two stems come out of it, which
 // turn and stretch the curve there together, or one by itself once that
 // one's knob is held (GuideCurve, in GuideGeometry.swift, has the shape).
@@ -145,6 +148,11 @@ final class RulerOverlay: UIView {
     var yieldsTouch: ((UITouch) -> Bool)?
     /// The Pencil is on the canvas: the hand resting beside it drags nothing.
     var pencilDown: (() -> Bool)?
+    /// How the open page lies on the screen (nil with none), for the
+    /// ruler's markings.
+    var page: (() -> PrintedPage?)?
+    /// As it lay when the markings last followed it.
+    private var followed: PrintedPage?
     /// A curve point was picked.
     var onPointPicked: (() -> Void)?
     /// Is a curve point picked? (A finger's tap elsewhere lets go of it.)
@@ -254,7 +262,11 @@ final class RulerOverlay: UIView {
         isHidden = !shown
         if !shown { pick(nil, animated: false) }
         updateGestures()
-        if shown { layoutGuide() }
+        if shown {
+            followPage()
+            findZero()
+            layoutGuide()
+        }
         onShownChanged?(shown)
     }
 
@@ -275,7 +287,41 @@ final class RulerOverlay: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        followPage()
         layoutGuide()
+    }
+
+    /// The page moved, turned or changed size on the screen. (Followed at
+    /// the next layout: a zoom comes as several changes in a row.)
+    func refresh() { setNeedsLayout() }
+
+    /// The ruler's markings at the size the page is shown now. As the page
+    /// is zoomed each stays at its place on it, along the ruler; as it
+    /// slides or turns under the ruler they stay where they are.
+    private func followPage() {
+        let now = page?()
+        defer { followed = now }
+        let inch = now?.inch ?? Self.pointsPerInch
+        guard inch > 0, abs(inch - band.pointsPerInch) > band.pointsPerInch * 1e-5 else { return }
+        band.pointsPerInch = inch
+        // A drag goes on from here.
+        dragStart = nil
+        valuesStart = nil
+        untouched = nil
+        if let was = followed, let now = now, was.id == now.id, let c = guideCenter {
+            let zero = was.follow(CGPoint(x: c.x + axis.x * band.zeroOffset, y: c.y + axis.y * band.zeroOffset), to: now)
+            band.zeroOffset = (zero.x - c.x) * axis.x + (zero.y - c.y) * axis.y
+        } else {
+            findZero()
+        }
+    }
+
+    /// Brings 0 back to the ruler's middle when it is off the screen (the
+    /// ruler shown again, or another page opened).
+    private func findZero() {
+        guard let c = guideCenter else { return }
+        let zero = CGPoint(x: c.x + axis.x * band.zeroOffset, y: c.y + axis.y * band.zeroOffset)
+        if !bounds.contains(zero) { band.zeroOffset = 0 }
     }
 
     private var axis: CGPoint { CGPoint(x: cos(angle), y: sin(angle)) }
@@ -839,12 +885,14 @@ final class RulerOverlay: UIView {
         let free = CGPoint(x: s.center.x + t.x, y: s.center.y + t.y)
         let c = RulerStrip.middle(near: free, axis: axis, in: middleArea)
         guideCenter = c
-        setZero(s.zero - (c.x - free.x) * axis.x - (c.y - free.y) * axis.y)
+        setZero(s.zero - (c.x - free.x) * axis.x - (c.y - free.y) * axis.y, from: s.zero)
         layoutGuide()
     }
 
-    private func setZero(_ zero: CGFloat) {
-        let limit = band.bounds.width / 2 - 40
+    /// (A zoom may have taken 0 past the strip's end: from there it only
+    /// comes nearer.)
+    private func setZero(_ zero: CGFloat, from start: CGFloat) {
+        let limit = max(band.bounds.width / 2 - 40, abs(start))
         band.zeroOffset = min(max(zero, -limit), limit)
     }
 
@@ -853,7 +901,7 @@ final class RulerOverlay: UIView {
         guard let v = g.view else { return }
         func slide(by t: CGPoint) {
             guard let zero = valuesStart else { return }
-            setZero(zero + t.x * axis.x + t.y * axis.y)
+            setZero(zero + t.x * axis.x + t.y * axis.y, from: zero)
         }
         // Lifted, all or one (the two left would pull the markings along):
         // back to where they were just before.

@@ -186,5 +186,41 @@ for round in 0..<500 {
 }
 check(apart(RulerStrip.middle(near: CGPoint(x: 400, y: -90), axis: CGPoint(x: 1, y: 0), in: area), CGPoint(x: 400, y: 20)) < 0.01, "a level strip held at the top")
 
+// 6. The ruler's markings keep to the page as it is zoomed.
+for round in 0..<300 {
+    let was = PrintedPage(id: UUID(), corner: CGPoint(x: random(-500, 500), y: random(-500, 500)), inch: random(20, 600), turn: random(-3, 3))
+    let now = PrintedPage(id: was.id, corner: CGPoint(x: random(-3000, 500), y: random(-3000, 500)), inch: random(20, 600), turn: round % 2 == 0 ? was.turn : random(-3, 3))
+    // A place some inches across and down the page.
+    func place(_ x: CGFloat, _ y: CGFloat, on p: PrintedPage) -> CGPoint {
+        CGPoint(x: p.corner.x + p.inch * (x * cos(p.turn) - y * sin(p.turn)), y: p.corner.y + p.inch * (x * sin(p.turn) + y * cos(p.turn)))
+    }
+    let x = random(0, 11), y = random(0, 17)
+    check(apart(was.follow(place(x, y, on: was), to: now), place(x, y, on: now)) < 0.01, "page \(round): a place strays")
+    check(apart(now.follow(was.follow(CGPoint(x: 90, y: 40), to: now), to: was), CGPoint(x: 90, y: 40)) < 0.01, "page \(round): there and back")
+}
+
+// 7. Its ticks and numbers at every size.
+for metric in [false, true] {
+    var unit: CGFloat = 0.06
+    while unit < 3000 {
+        let m = RulerMarks(unit: unit, metric: metric), name = "\(metric ? "cm" : "in") at \(unit)"
+        let tick = CGFloat(m.number) / CGFloat(m.ticks) * unit
+        check(tick >= RulerMarks.tickRoom, "\(name): ticks \(tick) apart")
+        check(CGFloat(m.number) * unit >= RulerMarks.numberRoom, "\(name): numbers run together")
+        check(m.number == 1 || CGFloat(m.number) * unit < 2.5 * RulerMarks.numberRoom + 0.01, "\(name): numbers far apart")
+        check(m.ticks <= (metric ? 10 : 16) * m.number, "\(name): finer than the ruler goes")
+        check(m.length(0) == 24 && m.length(m.ticks) == 24 && m.length(-m.ticks) == 24, "\(name): a number's tick")
+        for i in 1..<max(m.ticks, 2) where m.ticks > 1 {
+            check(m.length(i) > 0 && m.length(i) < 24, "\(name): tick \(i) is \(m.length(i))")
+            check(m.length(i) == m.length(-i) && m.length(i) == m.length(m.ticks - i), "\(name): tick \(i) is not alike both ways")
+        }
+        unit *= 1.03
+    }
+}
+// At the size it prints, as rulers are: sixteenths of an inch, and tenths of a cm.
+let inches = RulerMarks(unit: 132, metric: false), cm = RulerMarks(unit: 132 / 2.54, metric: true)
+check(inches.number == 1 && inches.ticks == 16 && (0...16).map(inches.length) == [24, 5, 8, 5, 12, 5, 8, 5, 17, 5, 8, 5, 12, 5, 8, 5, 24], "an inch")
+check(cm.number == 1 && cm.ticks == 10 && (0...10).map(cm.length) == [24, 7, 7, 7, 7, 14, 7, 7, 7, 7, 24], "a cm")
+
 print(failures == 0 ? "guide_test: all passed" : "guide_test: \(failures) failed")
 exit(failures == 0 ? 0 : 1)

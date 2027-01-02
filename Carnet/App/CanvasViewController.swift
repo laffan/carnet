@@ -561,12 +561,14 @@ final class CanvasViewController: UIViewController {
             if Thread.isMainThread {
                 self?.guideOverlay.refresh()
                 self?.referenceOverlay.refresh()
+                self?.rulerOverlay.refresh()
                 self?.updateViewControls()
                 self?.updateStampSide()
             } else {
                 DispatchQueue.main.async {
                     self?.guideOverlay.refresh()
                     self?.referenceOverlay.refresh()
+                    self?.rulerOverlay.refresh()
                     self?.updateViewControls()
                     self?.updateStampSide()
                 }
@@ -586,6 +588,11 @@ final class CanvasViewController: UIViewController {
         }
         cv.strokeSnap = { [weak self] p in self?.rulerOverlay.snap(startingAt: p) }
         rulerOverlay.pencilDown = { [weak self] in self?.canvasView?.pencilDown ?? false }
+        rulerOverlay.page = { [weak self] in
+            guard let r = self?.renderer, let cv = self?.canvasView,
+                  let p = r.printedPage(scale: cv.contentScaleFactor) else { return nil }
+            return PrintedPage(id: r.document.id, corner: p.corner, inch: p.inch, turn: CGFloat(r.viewTurn))
+        }
         // Two fingers on the stamp turn the stamp, not the guide.
         // (Nor do fingers on a reference image.)
         rulerOverlay.yieldsTouch = { [weak self] t in

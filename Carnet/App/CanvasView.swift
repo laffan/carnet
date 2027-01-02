@@ -2607,13 +2607,13 @@ final class HueStrip: UIControl {
 }
 
 /// The ruler's strip, drawn lying flat (RulerOverlay turns it): a pale
-/// blue fill, a blue outline, ticks along both edges (sixteenths of an
-/// inch, or millimetres) and the inches or centimetres numbered down the
-/// middle, out both ways from 0.
+/// blue fill, a blue outline, ticks along both edges (see RulerMarks) and
+/// the inches or centimetres numbered down the middle, out both ways from 0.
 final class RulerBand: UIView {
     static let ink = UIColor(red: 0.16, green: 0.45, blue: 0.85, alpha: 1)
     static let fill = UIColor(red: 0.62, green: 0.82, blue: 1.0, alpha: 0.32)
-    var pointsPerInch: CGFloat = 132 { didSet { setNeedsDisplay() } }
+    /// How long an inch is shown.
+    var pointsPerInch: CGFloat = 132 { didSet { if pointsPerInch != oldValue { setNeedsDisplay() } } }
     /// Marked in centimetres rather than inches.
     var metric = false { didSet { if metric != oldValue { setNeedsDisplay() } } }
     /// Where 0 sits, from the strip's middle along it (points).
@@ -2642,8 +2642,8 @@ final class RulerBand: UIView {
 
         let zero = b.midX + zeroOffset
         let unit = metric ? pointsPerInch / 2.54 : pointsPerInch
-        let parts = metric ? 10 : 16
-        let step = unit / CGFloat(parts)
+        let marks = RulerMarks(unit: unit, metric: metric)
+        let step = unit * CGFloat(marks.number) / CGFloat(marks.ticks)
         let first = Int(((rect.minX - 2 - zero) / step).rounded(.down))
         let last = Int(((rect.maxX + 2 - zero) / step).rounded(.up))
         guard last >= first else { return }
@@ -2652,10 +2652,7 @@ final class RulerBand: UIView {
         let ticks = CGMutablePath()
         for i in first...last {
             let x = ((zero + CGFloat(i) * step) * pixels).rounded() / pixels + 0.25
-            let k = abs(i)
-            let len: CGFloat = metric
-                ? (k % 10 == 0 ? 24 : k % 5 == 0 ? 14 : 7)
-                : (k % 16 == 0 ? 24 : k % 8 == 0 ? 17 : k % 4 == 0 ? 12 : k % 2 == 0 ? 8 : 5)
+            let len = marks.length(i)
             ticks.move(to: CGPoint(x: x, y: b.minY))
             ticks.addLine(to: CGPoint(x: x, y: b.minY + len))
             ticks.move(to: CGPoint(x: x, y: b.maxY))
@@ -2675,10 +2672,10 @@ final class RulerBand: UIView {
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Self.ink]
         let small: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 11, weight: .medium),
                                                     .foregroundColor: Self.ink]
-        let per = CGFloat(parts)
+        let per = CGFloat(marks.ticks)
         for i in Int((CGFloat(first) / per).rounded(.down))...Int((CGFloat(last) / per).rounded(.up)) {
-            let x = zero + CGFloat(i) * unit
-            let text = NSMutableAttributedString(string: "\(abs(i))", attributes: attrs)
+            let x = zero + CGFloat(i * marks.number) * unit
+            let text = NSMutableAttributedString(string: "\(abs(i * marks.number))", attributes: attrs)
             if i == 0 { text.append(NSAttributedString(string: metric ? " cm" : " in", attributes: small)) }
             let size = text.size()
             // Beside its tick (0 sits right of its line, with the unit).

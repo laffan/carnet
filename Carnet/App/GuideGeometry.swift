@@ -1,9 +1,11 @@
 // GuideGeometry.swift
 //
 // The guides' geometry that needs no screen: the curve through its points,
-// with the two stems that shape it at each (GuideCurve), and where the
-// ruler's middle goes as a finger drags it (RulerStrip). Guides.swift
-// draws and drags them; harness/guide_test checks them on any computer.
+// with the two stems that shape it at each (GuideCurve); where the ruler's
+// middle goes as a finger drags it (RulerStrip); and its markings, which go
+// by the page's printed size on the screen (PrintedPage, RulerMarks).
+// Guides.swift draws and drags them; harness/guide_test checks them on any
+// computer.
 
 import Foundation
 #if canImport(CoreGraphics)
@@ -327,5 +329,71 @@ enum RulerStrip {
         // place beside `free`.)
         let beside = CGPoint(x: min(max(free.x, area.minX), area.maxX), y: min(max(free.y, area.minY), area.maxY))
         return off(beside) < nearest + 0.01 ? beside : corners.min { off($0) < off($1) } ?? beside
+    }
+}
+
+/// Where the open page lies on the screen and how large an inch of it, as it
+/// prints, is shown there: what the ruler's markings go by.
+struct PrintedPage {
+    /// Whose page it is.
+    var id: UUID
+    /// Its top left corner (view points).
+    var corner: CGPoint
+    /// View points to one of its inches.
+    var inch: CGFloat
+    /// Its turn on the screen (radians, clockwise).
+    var turn: CGFloat
+
+    /// Where the place on the page that is at `p` comes to when the page
+    /// goes to lie as `other` does.
+    func follow(_ p: CGPoint, to other: PrintedPage) -> CGPoint {
+        let d = CGPoint(x: p.x - corner.x, y: p.y - corner.y)
+        let a = other.turn - turn, k = inch > 0 ? other.inch / inch : 1
+        return CGPoint(x: other.corner.x + k * (d.x * cos(a) - d.y * sin(a)),
+                       y: other.corner.y + k * (d.x * sin(a) + d.y * cos(a)))
+    }
+}
+
+/// The ruler's ticks and numbers for the size its unit is shown at: as fine
+/// as sixteenths of an inch or tenths of a cm, and coarser where those would run
+/// together.
+struct RulerMarks {
+    /// The units from one number to the next.
+    let number: Int
+    /// The ticks from one number to the next.
+    let ticks: Int
+    /// The kinds of tick, longest first: every how many ticks, and how long
+    /// (points).
+    private let kinds: [(every: Int, length: CGFloat)]
+
+    /// The least room between two ticks, and between two numbers (points).
+    static let tickRoom: CGFloat = 5
+    static let numberRoom: CGFloat = 44
+
+    /// `unit`: points to an inch, or to a cm when `metric`.
+    init(unit: CGFloat, metric: Bool) {
+        let number = [1, 2, 5, 10, 20, 50, 100, 200, 500].first { CGFloat($0) * unit >= Self.numberRoom } ?? 1000
+        // What a step between numbers divides into, by halves and fifths
+        // (each a whole number of the next).
+        let whole = [500, 100, 50, 10, 5, 1].filter { $0 < number && number % $0 == 0 }.map { CGFloat($0) }
+        let parts: [CGFloat] = metric ? [0.5, 0.1] : [0.5, 0.25, 0.125, 0.0625]
+        let steps = (whole + parts).filter { $0 * unit >= Self.tickRoom }
+        let finest = steps.last ?? CGFloat(number)
+        func count(_ step: CGFloat) -> Int { Int((step / finest).rounded()) }
+        let lengths: [CGFloat]
+        switch steps.count {
+        case ...2: lengths = [14, 7]
+        case 3: lengths = [16, 11, 7]
+        default: lengths = [17, 12, 8, 5]
+        }
+        self.number = number
+        ticks = count(CGFloat(number))
+        kinds = [(count(CGFloat(number)), 24)]
+            + steps.enumerated().map { (count($0.element), $0.offset < lengths.count ? lengths[$0.offset] : 4) }
+    }
+
+    /// How long the tick `i` ticks from 0 is (points).
+    func length(_ i: Int) -> CGFloat {
+        kinds.first { i % $0.every == 0 }?.length ?? 0
     }
 }
