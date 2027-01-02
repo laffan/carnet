@@ -19,6 +19,9 @@ SCALE = {"pencil": 0.2, "ink": 0.26, "oil": 0.2, "sponge": 0.17, "cut": 0.23, "r
          "circle": 0.104, "square": 0.092, "stamp": 0.125}
 # Pictures with one size and no tip colour, shown as they are.
 SINGLE = ("cut", "ruler", "circle", "square", "stamp")
+# Cut from a photograph with some of its white background left in the sheet:
+# a haze round the tool, and white mixed into its edge (see clean).
+HAZY = ("stamp",)
 # Every picture but the sponge is at least this long (points), its far end
 # made straight and long enough that the screen's edge always cuts through
 # the body, never shows its rounded end, even drawn smaller (see
@@ -57,6 +60,34 @@ def pieces(path):
         out.append(p)
     out.sort(key=lambda p: p.shape[0])                  # smallest first
     return out
+
+def grown(m):
+    """The mask, one pixel larger all round."""
+    q = np.pad(m, 1)
+    return q[1:-1, 1:-1] | q[:-2, 1:-1] | q[2:, 1:-1] | q[1:-1, :-2] | q[1:-1, 2:]
+
+def clean(p, inset=2):
+    """The tool alone: what is left of the background (up to about a quarter
+    opaque) made clear, the edge steepened to match, and the edge's colour,
+    which has the background's white in it, taken from `inset` pixels inside
+    the tool. Two clear pixels all round, where the sheet cuts it close."""
+    p = np.pad(p, ((2, 2), (2, 2), (0, 0)))
+    al = np.clip((p[..., 3] - 64) / (224 - 64), 0, 1)
+    known = al >= 1
+    for _ in range(inset): known = ~grown(~known)
+    rgb = p[..., :3] * known[..., None]
+    h, w = al.shape
+    while True:
+        edge = grown(known) & ~known & (al > 0)
+        if not edge.any(): break
+        # The mean of the known pixels beside each.
+        k = np.pad(known, 1).astype(np.float32)
+        c = np.pad(rgb, ((1, 1), (1, 1), (0, 0)))
+        n = sum(k[y:y + h, x:x + w] for y in range(3) for x in range(3))
+        t = sum(c[y:y + h, x:x + w] for y in range(3) for x in range(3))
+        rgb[edge] = t[edge] / n[edge][:, None]
+        known = known | edge
+    return np.dstack([rgb, al * known * 255])
 
 def luma(p):
     return (0.2126 * p[..., 0] + 0.7152 * p[..., 1] + 0.0722 * p[..., 2]) / 255
@@ -156,6 +187,14 @@ def write(name, img):
     json.dump({"images": images, "info": {"author": "xcode", "version": 1}},
               open(os.path.join(d, "Contents.json"), "w"), indent=2)
 
+def save_clean(name, p, f):
+    """A cleaned picture, at its size. Pillow premultiplies as it resamples,
+    so the edges keep their colour. (`save` does so once more by hand, which
+    lightens them; the other pictures are left as they were made.)"""
+    small = np.array(resized(Image.fromarray(np.clip(p, 0, 255).astype(np.uint8), "RGBA"), f))
+    small[small[..., 3] < 8] = 0    # the resampling's ripples
+    write(name, Image.fromarray(small, "RGBA"))
+
 def save(name, p, f, mask=None):
     # Premultiply before resampling, so the edges don't pick up the
     # transparent pixels' colour.
@@ -191,7 +230,10 @@ def main(only=None):
             tw = tip_width(p, mask, kind, ferrule) * SCALE[kind]
             p, mask = lengthen(p, mask, kind, int(MIN_LENGTH / SCALE[kind]))
             f = SCALE[kind] * PX_PER_PT
-            save(name, p, f, mask)
+            if kind in HAZY:
+                save_clean(name, clean(p), f)
+            else:
+                save(name, p, f, mask)
             sizes.append([round(p.shape[1] * SCALE[kind]), round(p.shape[0] * SCALE[kind])])
             tips.setdefault(kind, []).append(round(tw, 2))
         summary[kind] = sizes
