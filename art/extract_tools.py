@@ -19,9 +19,10 @@ SCALE = {"pencil": 0.2, "ink": 0.26, "oil": 0.2, "sponge": 0.17, "cut": 0.23, "r
          "circle": 0.104, "square": 0.092, "stamp": 0.125}
 # Pictures with one size and no tip colour, shown as they are.
 SINGLE = ("cut", "ruler", "circle", "square", "stamp")
-# Cut from a photograph with some of its white background left in the sheet:
-# a haze round the tool, and white mixed into its edge (see clean).
-HAZY = ("stamp",)
+# Cut from photographs with some of the white background left in the sheet: a
+# haze round the tool and in its holes, and white mixed into its edge (see
+# clean and clean_stencil).
+HAZY = ("circle", "square", "stamp")
 # Every picture but the sponge is at least this long (points), its far end
 # made straight and long enough that the screen's edge always cuts through
 # the body, never shows its rounded end, even drawn smaller (see
@@ -88,6 +89,38 @@ def clean(p, inset=2):
         rgb[edge] = t[edge] / n[edge][:, None]
         known = known | edge
     return np.dstack([rgb, al * known * 255])
+
+def beside(a):
+    """The sum of each pixel and the eight round it."""
+    h, w = a.shape[:2]
+    q = np.pad(a, ((1, 1), (1, 1)) + ((0, 0),) * (a.ndim - 2))
+    return sum(q[y:y + h, x:x + w] for y in range(3) for x in range(3))
+
+def clean_stencil(p):
+    """A stencil alone. Its bevels' shine was cut partly clear along with the
+    background, so here the photograph's white is put back under it, all of
+    the plastic is made opaque, and only the outermost two pixels keep an
+    edge, with the white taken out of their colour."""
+    p = np.pad(p, ((2, 2), (2, 2), (0, 0)))
+    a = p[..., 3]
+    faint = a < 64
+    # The background and the holes: faint, and too broad to be a bevel (the
+    # background goes on past the picture, which is cut close to the tool).
+    wide = np.pad(faint, 8, constant_values=True)
+    ground = wide
+    for _ in range(3): ground = ~grown(~ground)
+    for _ in range(8): ground = grown(ground) & wide
+    ground = ground[8:-8, 8:-8]
+    edge = grown(grown(ground))
+    al = np.where(edge, np.clip((a - 64) / (224 - 64), 0, 1), 1) * ~ground
+    photo = p[..., :3] * (a[..., None] / 255) + 255 - a[..., None]
+    rgb = np.clip((photo - 255 * (1 - al[..., None])) / np.maximum(al[..., None], 1e-3), 0, 255)
+    # Less than half there, a pixel takes the colour of the firmer ones beside.
+    firm = al >= 0.5
+    n = beside(firm.astype(np.float32))
+    weak = (al > 0) & ~firm & (n > 0)
+    rgb[weak] = beside(rgb * firm[..., None])[weak] / n[weak][:, None]
+    return np.dstack([rgb, al * (firm | weak) * 255])
 
 def luma(p):
     return (0.2126 * p[..., 0] + 0.7152 * p[..., 1] + 0.0722 * p[..., 2]) / 255
@@ -231,7 +264,7 @@ def main(only=None):
             p, mask = lengthen(p, mask, kind, int(MIN_LENGTH / SCALE[kind]))
             f = SCALE[kind] * PX_PER_PT
             if kind in HAZY:
-                save_clean(name, clean(p), f)
+                save_clean(name, clean(p) if kind == "stamp" else clean_stencil(p), f)
             else:
                 save(name, p, f, mask)
             sizes.append([round(p.shape[1] * SCALE[kind]), round(p.shape[0] * SCALE[kind])])
