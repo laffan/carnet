@@ -14,6 +14,10 @@ import MetalKit
 import UIKit
 
 final class CanvasView: MTKView {
+    // The system's three-finger undo and redo (and its menu) would answer
+    // three fingers on the canvas: a tap redoes, and with the ruler showing
+    // they slide its markings.
+    override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
 
     weak var renderer: Renderer?
     private var activeTouch: UITouch?
@@ -47,6 +51,9 @@ final class CanvasView: MTKView {
     /// True while the Pencil is down on the canvas (a move-tool touch that
     /// has not moved yet does not count; see Renderer.isMoving).
     var isDrawing: Bool { activeTouch != nil && moveStart == nil }
+    /// The Pencil itself is down on the canvas, whatever it is doing there
+    /// (`isDrawing` counts a finger that draws, cuts or drags).
+    var pencilDown: Bool { activeTouch?.type == .pencil }
 
     /// The Pencil marks nothing here (the scratch paper, while the move,
     /// cut or stamp tool is in use).
@@ -145,8 +152,11 @@ final class CanvasView: MTKView {
         return super.gestureRecognizerShouldBegin(g)
     }
 
+    /// Whether a touch is a reference image's, picked up over the canvas.
+    var yieldsTouch: ((UITouch) -> Bool)?
+
     private func accepts(_ t: UITouch) -> Bool {
-        if stampMode || drawingDisabled { return false }
+        if stampMode || drawingDisabled || yieldsTouch?(t) == true { return false }
         #if targetEnvironment(simulator)
         return true
         #else

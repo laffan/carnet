@@ -220,6 +220,7 @@ Everything is in the app's Application Support folder.
 |---|---|
 | `Drawings/<id>.carnet` | Strokes (`.splat` files are renamed on launch) |
 | `Drawings/<id>.json`, `.jpg`, `.canvas` | Listing details, thumbnail, saved canvas |
+| `Drawings/<id>.references`, `<image id>.reference` | Which reference images a drawing or layered scrap has, where they lie and their opacity; each image's picture |
 | `Drawings/<id>.notebook`, `.cover`, `.cover.png` | Notebook, and the paint on its cover |
 | `Drawings/<id>.layers`, `<layer id>.layer.png` | A layered scrap's tree and its layers' pictures |
 | `Drawings/order.json` | Order of the desk |
@@ -240,7 +241,8 @@ Small preferences such as zoom, sidebar position and Night Mode use `UserDefault
 | Active brushes and saved sets | `ActiveTray.swift`, `ActiveSets.swift` | The tray docks in the sidebar or floats over the canvas. |
 | Colour wheel, palettes | `ColorWheel.swift`, `Palettes.swift` | |
 | Cut, paste, copies, tear, crop | `CanvasView.swift` (`PieceOverlay`), `Renderer.swift` (`Piece`) | Nothing is recorded until the piece is placed or removed. A floating piece has an undo stack of its own. |
-| Ruler, circle, square, curve | `Guides.swift` | Drawn in screen space. They bend the Pencil's samples, so the stroke is recorded already snapped. The guide itself isn't saved. |
+| Ruler, circle, square, curve | `Guides.swift`, `GuideGeometry.swift` | Drawn in screen space. They bend the Pencil's samples, so the stroke is recorded already snapped. The guide itself isn't saved. See [Guide gestures](#guide-gestures). |
+| Reference images | `ReferenceImages.swift` | Plain views over the canvas, never in it. See [Reference images](#reference-images). |
 | Stamps | `Stampbox.swift` | Shared by all drawings. |
 | Desk, new canvas, cover painting | `DocumentBrowser.swift` | Cover measurements are written in by `art/prepare_notebooks.py`. |
 | Reading and writing drawings | `DocumentLibrary.swift` | |
@@ -254,6 +256,30 @@ Small preferences such as zoom, sidebar position and Night Mode use `UserDefault
 There can be several `Renderer`s at once: the page, the scratch paper, the Import Brush sheet, the cover being decorated, and signature export. Don't add global state to it.
 
 The notebook's fold, rounded corners and cover edge are drawn by `f_display` only. They never enter the canvas or an export.
+
+### Guide gestures
+
+* **Ruler:** one finger on it moves it, with its markings. Three fingers, anywhere on the canvas, slide its markings along it.
+* **Circle and square:** one finger on the edge sizes them.
+* **Curve:** one finger on a point moves it. Tap the curve to add a point, and double tap a point to take it away.
+  * **Hold** a point to pick it. Its two rotation controls grow out of it, in line with each other: drag either to turn the curve there and set how far it swings. An end point has one.
+  * **Hold** a rotation control to free it, so that it moves without the other and the curve can turn a corner. A small reset button shows at the foot of its stem while it is free: tap it to bring the control back in line.
+  * Tap anywhere off the point to let go of it. The controls go back in, and the curve keeps its shape.
+* **Any of them:** two fingers move and turn it (it holds at each 45°).
+
+No finger moves a guide while the Pencil is drawing. The guide isn't saved.
+
+`GuideGeometry.swift` holds the curve and its stems and has no UIKit, so `guide_test` can check it. `Guides.swift`, `GuideGeometry.swift` and `ActiveTray.swift` are shared with Floodfill, nearly line for line: make a change to one in both.
+
+### Reference images
+
+Pictures to look at or trace, over the canvas. They are off until **Reference images**, under Zoom in the sidebar, is tapped, and off again when another notebook or scrap opens. They are on the screen only: never in an export, a thumbnail or a redraw.
+
+- **Whose they are:** each scrap and each notebook page has its own. A layered scrap's layers share one set, kept under the scrap's id.
+- **Adding:** while they show, an image dragged or pasted in joins them instead of being placed on the page. It comes in upright at half the page's size.
+- **Handling:** tap one with a finger to pick it. Then drag it, its corners or its knob, or use two fingers; the trash can or Delete removes it. The Pencil draws through them, except on a picked image's handles.
+- **Undo:** changes to them are undone in turn with strokes (`undoReferenceStep` in `CanvasViewController.swift`, which compares `StrokeDocument.lastEditID`) until they are hidden or another page opens. A deleted image's picture stays on disk until then.
+- **Positions** are in page pixels, so a redraw at another scale leaves them where they were. Cropping the page shifts them with it; a crop into a new scrap doesn't take them.
 
 ## Recipes for common changes
 
@@ -316,6 +342,7 @@ To run one test, build it with the same flags and run it: `make build/erase_test
 | `stroke_test` | Dabs, tiles, ink scheduling, recording and cropping |
 | `style_test` | File format round trips and version numbers |
 | `signature_test` | Signatures laid out, folded and read through; PDF structure |
+| `guide_test` | The curve guide, its stems and corners; how the ruler stays on the screen |
 | `make psd`, `make brush` | The two C readers, including damaged files |
 
 ### Real renderer (Mac with Metal)
@@ -394,7 +421,8 @@ Constants and functions are in `CarnetCore.h` unless another file is named.
 | Brush sizes and presets | `BrushSize` in `ToolSidebar.swift`, `CanvasViewController.swift` |
 | Canvas scales and memory limits | `scales`, `canvasFits()` in `CanvasViewController.swift`; `Renderer.canvasBytes()` |
 | Redraw pacing, crop margin | `replayFrame`, `advanceReplay()` in `Renderer.swift`; `StrokeDocument.parts(of:near:size:)` |
-| Guides | `Guides.swift` |
+| Guides | `Guides.swift`; the curve in `GuideGeometry.swift` |
+| Reference images' size and opacity | `ReferenceImages` in `ReferenceImages.swift` |
 | Notebook cover edge | `COVER_*`, `coverLip()`; width in `CanvasViewController.swift` |
 | Signature layout | `SignatureOptions`, `SignatureLayout` in `Signatures.swift` |
 | Night Mode darkness | `NightShade` in `NightMode.swift` |
@@ -414,6 +442,7 @@ Check this list before treating one of these as a bug.
 
 **Editing**
 - Moving the drawing dries it first. A placed image lands dry with no relief. Turned or scaled pieces soften slightly.
+- The eyedropper reads the canvas, not the reference images over it.
 - Choosing a canvas scale starts an empty canvas. Replay → Resize keeps the drawing.
 - A redraw takes roughly as long as the drawing was being worked on, and longer at higher resolutions.
 - A crop that keeps only nearby strokes leaves out paint or ink carried in from further away.

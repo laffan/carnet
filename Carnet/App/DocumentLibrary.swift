@@ -12,7 +12,11 @@
 //   <id>.jpg    a thumbnail of the canvas
 //   <id>.canvas the canvas as it was left (CanvasSnapshot, LZFSE), so the
 //               drawing opens without being redrawn
-// and each notebook one more, <id>.notebook (JSON: name, page size and its
+// and, once it has reference images (ReferenceImages.swift), one more:
+//   <id>.references  which they are, where they lie and their opacity
+//               (JSON), with a picture of each, <image id>.reference.
+// (A layered scrap's are its own, not its layers'.)
+// Each notebook has one file, <id>.notebook (JSON: name, page size and its
 // pages in order), and two more once its cover is decorated:
 //   <id>.cover.png   the paint on the cover alone (transparent PNG)
 //   <id>.cover       its strokes, so Decorate can carry on with them.
@@ -115,6 +119,8 @@ final class DocumentLibrary {
     private(set) var notebooks: [Notebook] = []
     /// Layered scraps' layers (see LayeredScrap.swift).
     private(set) var stacks: [LayerStack] = []
+    /// The drawings' reference images, by the drawing (see ReferenceSet).
+    private var references: [UUID: ReferenceSet] = [:]
     /// Notebooks and scraps, in the desk's order (see Item).
     private(set) var items: [Item] = []
     /// The order the desk was put in by hand, front first.
@@ -136,6 +142,7 @@ final class DocumentLibrary {
             order = ids
         }
         reload()
+        sweepReferences()
     }
 
     /// Drawings saved while the app was called Splat keep their strokes in
@@ -179,6 +186,12 @@ final class DocumentLibrary {
             guard let data = try? Data(contentsOf: f), let s = try? decoder.decode(LayerStack.self, from: data),
                   present.contains(s.id) else { return nil }
             return s
+        }
+        references = [:]
+        for f in files where f.pathExtension == "references" {
+            guard let id = UUID(uuidString: f.deletingPathExtension().lastPathComponent),
+                  let data = try? Data(contentsOf: f) else { continue }
+            references[id] = try? decoder.decode(ReferenceSet.self, from: data)
         }
         rebuildItems()
     }
@@ -292,6 +305,7 @@ final class DocumentLibrary {
                 n.modified = Date()
                 self.writeNotebook(n)
                 self.save(doc)
+                self.copyReferences(of: page, to: copy)
                 self.queue.async { DispatchQueue.main.async { done(copy) } }
             }
         }
@@ -316,6 +330,85 @@ final class DocumentLibrary {
                 self.queue.async { DispatchQueue.main.async { done(true) } }
             }
         }
+    }
+
+    // MARK: Reference images
+
+    /// A drawing's reference images (a layered scrap's by the scrap's id).
+    func references(of id: UUID) -> ReferenceSet { references[id] ?? ReferenceSet() }
+
+    /// Keeps a drawing's reference images. Its date stays: they are no part
+    /// of its strokes. A picture no longer among them keeps its file until
+    /// `deleteReferencePictures`.
+    func keepReferences(_ set: ReferenceSet, of id: UUID) {
+        references[id] = set.images.isEmpty && set.opacity == nil ? nil : set
+        let file = url(id, "references"), kept = references[id]
+        queue.async {
+            if let kept = kept {
+                if let data = try? JSONEncoder().encode(kept) { try? data.write(to: file, options: .atomic) }
+            } else {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+    }
+
+    /// Keeps a reference image's picture (ReferenceImages.kept); the
+    /// caller puts the image in its drawing's set.
+    func writeReference(_ id: UUID, _ data: Data) {
+        let file = url(id, "reference")
+        queue.async { try? data.write(to: file, options: .atomic) }
+    }
+
+    /// A reference image's picture, read once the writes queued so far are
+    /// done; `done` runs on the main queue.
+    func readReference(_ id: UUID, then done: @escaping (UIImage?) -> Void) {
+        let file = url(id, "reference")
+        queue.async {
+            let data = try? Data(contentsOf: file)
+            DispatchQueue.global(qos: .userInitiated).async {
+                let image = data.flatMap { UIImage(data: $0) }
+                let ready = image?.preparingForDisplay() ?? image
+                DispatchQueue.main.async { done(ready) }
+            }
+        }
+    }
+
+    /// Deletes the pictures of reference images no drawing has any more.
+    func deleteReferencePictures(_ ids: [UUID]) {
+        let kept = Set(references.values.flatMap { $0.images.map(\.id) })
+        let files = ids.filter { !kept.contains($0) }.map { url($0, "reference") }
+        guard !files.isEmpty else { return }
+        queue.async { for f in files { try? FileManager.default.removeItem(at: f) } }
+    }
+
+    /// The same references on a copy of a drawing, its own from then on.
+    private func copyReferences(of id: UUID, to copy: UUID) {
+        guard var set = references[id] else { return }
+        for i in set.images.indices {
+            let from = url(set.images[i].id, "reference")
+            set.images[i].id = UUID()
+            let to = url(set.images[i].id, "reference")
+            queue.async { try? FileManager.default.copyItem(at: from, to: to) }
+        }
+        keepReferences(set, of: copy)
+    }
+
+    /// A drawing deleted: its references go with it.
+    private func forgetReferences(of id: UUID) {
+        guard let set = references[id] else { return }
+        keepReferences(ReferenceSet(), of: id)
+        deleteReferencePictures(set.images.map(\.id))
+    }
+
+    /// The pictures left of reference images deleted when the app was
+    /// ended before it let go of them (deleting one can be undone until
+    /// then). Not when a drawing's references can't be read: they may be
+    /// among them.
+    private func sweepReferences() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        guard files.filter({ $0.pathExtension == "references" }).count == references.count else { return }
+        deleteReferencePictures(files.filter { $0.pathExtension == "reference" }
+            .compactMap { UUID(uuidString: $0.deletingPathExtension().lastPathComponent) })
     }
 
     // MARK: Layered scraps
@@ -619,8 +712,8 @@ final class DocumentLibrary {
     }
 
     /// Bytes on disk of everything kept for a drawing (its strokes,
-    /// details, thumbnail and saved canvas), or for a notebook (its pages
-    /// and its cover too).
+    /// details, thumbnail, saved canvas and reference images), or for a
+    /// notebook (its pages and its cover too).
     func bytesOnDisk(_ id: UUID) -> Int {
         func size(_ u: URL) -> Int {
             let attrs = try? FileManager.default.attributesOfItem(atPath: u.path)
@@ -630,7 +723,8 @@ final class DocumentLibrary {
             return ["notebook", "cover.png", "cover"].reduce(0) { $0 + size(url(id, $1)) }
                 + n.pages.reduce(0) { $0 + bytesOnDisk($1) }
         }
-        let own = ["carnet", "json", "jpg", "canvas"].reduce(0) { $0 + size(url(id, $1)) }
+        let own = ["carnet", "json", "jpg", "canvas", "references"].reduce(0) { $0 + size(url(id, $1)) }
+            + references(of: id).images.reduce(0) { $0 + size(url($1.id, "reference")) }
         if let s = stack(id) {
             return own + size(url(id, "layers"))
                 + s.layerIDs.reduce(0) { $0 + bytesOnDisk($1) + size(layerPictureURL($1)) }
@@ -842,6 +936,7 @@ final class DocumentLibrary {
         }
         entries.removeAll { $0.id == id }
         rebuildItems()
+        forgetReferences(of: id)
         let urls = ["carnet", "json", "jpg"].map { url(id, $0) }
         let canvas = url(id, "canvas")
         queue.async { for u in urls { try? FileManager.default.removeItem(at: u) } }

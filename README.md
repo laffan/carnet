@@ -9,7 +9,9 @@ A painting and sketchbook app for iPad and Apple Pencil, written in Swift and Me
 - **Tools:** ink brush, pencil (8B to 6H, optionally water-soluble), oil/acrylic, marker, sponge, and rubber stamps you draw yourself. A double tap on the Pencil turns any brush into an eraser.
 - **Paper:** smooth, graph, dot and cold-press watercolor, light or dark. You can change the paper under a finished drawing.
 - **Notebooks and scraps:** drawings live on a desk, either as pages in a notebook or as single sheets, and save themselves as you work.
-- **Editing:** cut, move, repeat, tear and paste pieces; rulers and stencils; up to 50 levels of undo; redraw a drawing at a higher resolution from its recorded strokes.
+- **Guides:** a ruler, circle, square and curve to draw against, moved and shaped with your fingers.
+- **Reference images:** pictures laid over a page to look at or trace, which are never exported.
+- **Editing:** cut, move, repeat, tear and paste pieces; up to 50 levels of undo; redraw a drawing at a higher resolution from its recorded strokes.
 - **Import and export:** Procreate brushes, layered Photoshop files, JPEG, transparent PNG, and print-ready PDF signatures for binding a notebook.
 
 ## Requirements
